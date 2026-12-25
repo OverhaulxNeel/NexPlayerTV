@@ -64,8 +64,10 @@ abstract class TvHomeActionsChunk extends TvHomeRowsChunk {
                 UsbStorageMonitor.listVolumes(requireContext());
         List<String> paths = new ArrayList<>();
         for (UsbStorageMonitor.UsbVolume v : vols) paths.add(v.path);
-        if (paths.equals(usbCardPaths)) return;
+        boolean dlnaOn = prefs != null && prefs.dlnaEnabled();
+        if (paths.equals(usbCardPaths) && dlnaOn == browseDlnaShown) return;
         usbCardPaths = paths;
+        browseDlnaShown = dlnaOn;
         browseAdapter.clear();
         browseAdapter.add(new TvCard("Internal memory", "Videos on this TV",
                 R.drawable.ic_folder, new Runnable() {
@@ -75,6 +77,14 @@ abstract class TvHomeActionsChunk extends TvHomeRowsChunk {
                 R.drawable.ic_server, new Runnable() {
                     @Override public void run() { openLocal(); }
                 }));
+        if (dlnaOn) {
+            // 6.0.0: DLNA entry, only while the Settings toggle is on.
+            browseAdapter.add(new TvCard(getString(R.string.dlna_title),
+                    getString(R.string.dlna_card_sub),
+                    R.drawable.ic_server, new Runnable() {
+                        @Override public void run() { openDlna(); }
+                    }));
+        }
         browseAdapter.add(new TvCard("Add a new server", "Set up SMB User Mode",
                 R.drawable.ic_add, new Runnable() {
                     @Override public void run() {
@@ -120,6 +130,15 @@ abstract class TvHomeActionsChunk extends TvHomeRowsChunk {
         i.putExtra(BrowserActivity.EXTRA_URI,
                 Environment.getExternalStorageDirectory().getAbsolutePath());
         i.putExtra(BrowserActivity.EXTRA_TITLE, "Internal memory");
+        startActivity(i);
+    }
+
+    /** 6.0.0: DLNA server list in the shared browser (MODE_DLNA). */
+    protected void openDlna() {
+        Intent i = new Intent(requireContext(), BrowserActivity.class);
+        i.putExtra(BrowserActivity.EXTRA_MODE, BrowserActivity.MODE_DLNA);
+        i.putExtra(BrowserActivity.EXTRA_URI, DlnaClient.ROOT_URI);
+        i.putExtra(BrowserActivity.EXTRA_TITLE, getString(R.string.dlna_title));
         startActivity(i);
     }
 

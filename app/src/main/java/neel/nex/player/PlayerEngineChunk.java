@@ -293,6 +293,7 @@ abstract class PlayerEngineChunk extends PlayerStateChunk {
             options.add("--smb-user=" + smbUser);
             options.add("--smb-pwd=" + smbPass);
         }
+        options.addAll(DebugLog.options(this));
         return options;
     }
 

@@ -106,7 +106,7 @@ abstract class SettingsAdvancedChunk extends ThemedActivity {
                 prefs.setVerboseLogs(on);
                 // v3.4: the log can hold network logins — delete it the
                 // moment verbose logging is switched off.
-                if (!on) Prefs.deleteVlcLog(SettingsAdvancedChunk.this);
+                if (!on) Prefs.deleteVlcLog(SettingsAdvancedChunk.this); else DebugLog.seed(SettingsAdvancedChunk.this);
             }
         });
         AlertDialog dialog = new AlertDialog.Builder(this)

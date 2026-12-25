@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Small-tile selector for TV header icon buttons (56dp back /
+     search / view-mode / star, 48dp selection close). These used
+     ?attr/cardBg — the tv_card nine-patch selector, whose native
+     392x252px card size/padding is wrong for a small square tile:
+     the corners/padding squeezed and the tile read as a clipped
+     square, worst on the star while its pop animation scaled the
+     whole button. This is the same 4.5.7 selector language as
+     card_bg (tv flavour) drawn as a plain shape at the tile's own
+     size: focused = slightly darker shade of its own surface
+     (?attr/nexFocusFill), pressed one step darker again
+     (?attr/nexFocusPressed), no focus ring. Theme attrs only, so
+     White / Dimm / dark all follow with no per-theme variant.
+     Radius matches the tv card_bg silhouette (13.5dp). -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:enterFadeDuration="120" android:exitFadeDuration="120">
+    <item android:state_pressed="true" android:state_focused="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="13.5dp"/>
+            <solid android:color="?attr/nexFocusPressed"/>
+            <stroke android:width="1dp" android:color="?attr/nexDivider"/>
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="13.5dp"/>
+            <solid android:color="?attr/nexFocusPressed"/>
+            <stroke android:width="1dp" android:color="?attr/nexDivider"/>
+        </shape>
+    </item>
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="13.5dp"/>
+            <solid android:color="?attr/nexFocusFill"/>
+            <stroke android:width="2dp" android:color="?attr/nexAccentFg"/>
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="13.5dp"/>
+            <solid android:color="?attr/nexCard"/>
+            <stroke android:width="1dp" android:color="?attr/nexDivider"/>
+        </shape>
+    </item>
+</selector>

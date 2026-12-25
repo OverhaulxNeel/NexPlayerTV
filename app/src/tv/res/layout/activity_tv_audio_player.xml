@@ -50,8 +50,9 @@
             android:orientation="horizontal" android:gravity="center_vertical">
             <ImageButton android:id="@+id/audioBack"
                 android:layout_width="56dp" android:layout_height="56dp"
-                android:background="?attr/cardBg" android:src="@drawable/ic_back"
-                android:contentDescription="Back"/>
+                android:background="@drawable/tv_header_icon_bg" android:src="@drawable/ic_back"
+                android:contentDescription="Back"
+            android:stateListAnimator="@null" android:elevation="0dp" android:outlineProvider="none"/>
             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:layout_marginStart="16dp"
                 android:text="Now playing" android:textSize="22sp" android:textStyle="bold"
@@ -120,6 +121,7 @@
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/audioQueue"
             android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
-            android:layout_marginTop="8dp" android:clipToPadding="false"/>
+            android:layout_marginTop="8dp" android:paddingTop="4dp" android:paddingBottom="8dp"
+            android:clipToPadding="false" android:overScrollMode="never"/>
     </LinearLayout>
 </LinearLayout>

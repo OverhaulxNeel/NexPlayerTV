@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 6.0.0 VAPT port (phone): HTTPS only for Java HTTP (update
+     check), system trust anchors only. SMB and libVLC native
+     sockets (incl. DLNA/UPnP discovery + playback) are not Java
+     HTTP and are not affected by this file. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

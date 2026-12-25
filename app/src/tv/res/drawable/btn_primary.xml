@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 4.5.7: focused asset is a slightly darker shade of the same
      surface, same silhouette/padding, no focus ring. -->
+<!-- No selector crossfade: crossfading nine-patch layers insets
+     the incoming layer by its content padding, showing a white
+     inner rectangle inside the card/button during focus change
+     (6.0.3 regression, removed in 6.0.5; 6.0.0 had no fade). -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true" android:drawable="@drawable/btn_tv_primary_focused" />
     <item android:drawable="@drawable/btn_tv_primary" />

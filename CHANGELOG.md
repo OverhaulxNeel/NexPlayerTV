@@ -1,5 +1,80 @@
 # NexPlayerTV Changelog
 
+## 6.0.6 — 25 Dec 2026 (versionCode 66)
+
+- Dead code removed: one unused class and 31 audited unused drawables. [removed]
+- Live TV audio classes and all name-resolved drawables kept after audit. [kept]
+- UI, playback and SMB engine logic unchanged. [kept]
+
+## 6.0.5 — 25 Dec 2026 (versionCode 65)
+
+- White inner rectangle inside home cards during focus change removed. [fixed]
+- Nine-patch card/button selectors no longer crossfade (6.0.3 regression; 6.0.0 baseline restored). [removed]
+- No other UI changes; playback/SMB engine logic unchanged. [kept]
+
+## 6.0.4 — 25 Dec 2026 (versionCode 64)
+
+- Airy spacing and floating focus lift removed; familiar 6.0.0 layout restored. [removed]
+- Focus is clearer: accent stroke on rows, cards, options and header tiles. [improved]
+- Selector crossfade and scroll caching kept for smoothness; no screen transitions. [kept]
+- Star clipping, debug log, one-page About and selector roundness fixes kept. [kept]
+- Title typography refined; layout and navigation unchanged. [improved]
+- Playback/SMB engine logic unchanged. [kept]
+
+## 6.0.3 — 25 Dec 2026 (versionCode 63)
+
+- Whole-screen slide/fade transitions removed; screens open and close directly, with no ghosting. [removed]
+- Favourite star shows filled when pinned and outline when not, on a clean header tile. [fixed]
+- Focus crossfades on cards, buttons and fields. [improved]
+- Focused cards lift slightly; rows and header tiles lift less. No scaling. [improved]
+- More breathing room: grid gutters, header and chip gaps, settings spacing. [improved]
+- Smoother list scrolling: cached rows, no overscroll glow, no row animator in the audio queue. [improved]
+- Playback/SMB engine logic unchanged. [kept]
+
+## 6.0.2 — 25 Dec 2026 (versionCode 62)
+
+- Screen transitions are single opaque slide cover/reveal; no alpha ghosting, double titles or rows fading through. [fixed]
+- Shorter 180–190ms motion, stationary underlying screen, focus unchanged. [improved]
+- Playback/SMB engine logic unchanged. [kept]
+
+## 6.0.1 — 25 Dec 2026 (versionCode 61)
+
+- About page rebuilt one-page: identity left, options right, no page scroll, no cut edges. [modified]
+- Selector corners 25% less round. [modified]
+- Verbose debug log seeds on enable and survives minimal-engine fallback; Save works while enabled. [fixed]
+- Same fade/slide motion on every themed screen and dialog. [enhanced]
+- Playback/SMB engine logic unchanged. [kept]
+
+## 6.0.0 — 25 Dec 2026 (versionCode 60)
+
+APK: `nexplayer-tv-v6.0.0-release.apk` — 47,980,255 bytes,
+SHA-256 `3ce1f1bad92ead8b7ba8a14883aa09084042ac0768a0486a53bc2b51cad652f9`.
+
+### Added
+- DLNA media servers built in, off by default.
+- DLNA card in Browsing only while switched on.
+- DLNA browsing read-only, play in the player.
+- Google now-playing with title, artwork and state.
+- Media controls: play, pause, seek, next, stop.
+- Remember password box in SMB sign-in.
+- Unticked password kept only until app closes.
+- Gentle fade and slide polish across screens.
+
+### Fixed
+- SMB email usernames browse and play.
+- Update checks point at OverhaulxNeel account.
+
+### Modified
+- Prefer SMB 1 off by default, flips once.
+- Minimum Android raised to 7 (API 24).
+- Release build shrunk, obfuscated, logs stripped.
+- Backup off, HTTPS only, v2+v3 signing.
+- Playback and SMB engine logic unchanged.
+
+### Contributors
+- [Chitrarthrai](https://github.com/chitrarthrai) — phone VAPT, DLNA, sign-in and SMB work [kept].
+- TV port, MediaSession, polish and release [modified/fixed].
+
 ## 5.0.4 — 15 Dec 2026 (versionCode 52)
 
 APK: `nexplayer-tv-v5.0.4-release.apk` — 51,874,554 bytes,

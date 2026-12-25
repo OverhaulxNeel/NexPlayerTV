@@ -9,13 +9,23 @@ public class MediaItem {
     public final boolean isDirectory;
     public final boolean isSmb;
     public final long size;
+    /** 6.0.0 DLNA: "folder"/"video"/"audio" when the source knows
+     *  the kind but the title has no extension to judge by (UPnP
+     *  titles). Null everywhere else: extension rules apply. */
+    public final String kindOverride;
 
     public MediaItem(String name, String uri, boolean isDirectory, boolean isSmb, long size) {
+        this(name, uri, isDirectory, isSmb, size, null);
+    }
+
+    public MediaItem(String name, String uri, boolean isDirectory, boolean isSmb, long size,
+                     String kindOverride) {
         this.name = name;
         this.uri = uri;
         this.isDirectory = isDirectory;
         this.isSmb = isSmb;
         this.size = size;
+        this.kindOverride = kindOverride;
     }
 
     private static final String[] VIDEO_EXT = {
@@ -47,6 +57,7 @@ public class MediaItem {
 
     public boolean isVideo() {
         if (isDirectory) return false;
+        if (kindOverride != null) return "video".equals(kindOverride);
         String n = nameLower();
         for (String e : VIDEO_EXT) if (n.endsWith("." + e)) return true;
         return false;
@@ -54,6 +65,7 @@ public class MediaItem {
 
     public boolean isAudio() {
         if (isDirectory) return false;
+        if (kindOverride != null) return "audio".equals(kindOverride);
         String n = nameLower();
         for (String e : AUDIO_EXT) if (n.endsWith("." + e)) return true;
         return false;

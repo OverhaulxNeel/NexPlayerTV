@@ -18,6 +18,8 @@
         <item name="colorPrimaryDark">@color/nex_blue_dark</item>
         <item name="colorAccent">@color/nex_blue</item>
         <item name="android:windowBackground">@color/nex_bg</item>
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:windowDisablePreview">false</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <item name="android:statusBarColor">@color/nex_bg</item>
         <item name="android:navigationBarColor">@color/nex_bg</item>

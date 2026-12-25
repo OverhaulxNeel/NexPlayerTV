@@ -13,7 +13,6 @@ decode "app/src/main/res/mipmap-xhdpi/ic_launcher.png.b64" "app/src/main/res/mip
 decode "app/src/main/res/mipmap-xxhdpi/ic_launcher.png.b64" "app/src/main/res/mipmap-xxhdpi/ic_launcher.png"
 decode "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png.b64" "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
 decode "app/src/tv/res/drawable/tv_banner.png.b64" "app/src/tv/res/drawable/tv_banner.png"
-decode "app/src/tv/res/drawable/welcome_icon.png.b64" "app/src/tv/res/drawable/welcome_icon.png"
 decode "app/src/tv/res/drawable-night-xhdpi/btn_pair_right.9.png.b64" "app/src/tv/res/drawable-night-xhdpi/btn_pair_right.9.png"
 decode "app/src/tv/res/drawable-night-xhdpi/btn_pair_right_focused.9.png.b64" "app/src/tv/res/drawable-night-xhdpi/btn_pair_right_focused.9.png"
 decode "app/src/tv/res/drawable-night-xhdpi/btn_tv_white.9.png.b64" "app/src/tv/res/drawable-night-xhdpi/btn_tv_white.9.png"

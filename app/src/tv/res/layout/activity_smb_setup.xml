@@ -154,9 +154,19 @@
             android:gravity="center_vertical"
             android:singleLine="true" android:maxLines="1"
             android:imeOptions="actionDone"
-            android:nextFocusDown="@+id/btnConnect"
+            android:nextFocusDown="@+id/cbRememberPass"
             android:nextFocusUp="@+id/etUser"
             android:inputType="textPassword" android:textSize="18sp"/>
+        <!-- 6.0.0: Remember password (phone 5.3). Unticked keeps the
+             password only until the app closes. In the pinned focus
+             chain: etPass -> this -> CONNECT. -->
+        <CheckBox android:id="@+id/cbRememberPass"
+            android:layout_width="wrap_content" android:layout_height="48dp"
+            android:layout_marginTop="8dp" android:checked="true"
+            android:focusable="true" android:clickable="true"
+            android:nextFocusDown="@+id/btnConnect"
+            android:nextFocusUp="@+id/etPass"
+            android:text="@string/smb_remember_password" android:textSize="17sp"/>
         <!-- v1-tv4: CONNECT and CONTINUE as ONE clean unit — the pair
              buttons are designed nine-patch assets: CONNECT is rounded
              on the LEFT corners only, CONTINUE on the RIGHT only, square

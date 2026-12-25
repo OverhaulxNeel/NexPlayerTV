@@ -50,6 +50,5 @@ public class TvCardPresenter extends Presenter {
     }
 
     @Override public void onUnbindViewHolder(ViewHolder viewHolder) {
-        // Nothing to release — icons are static drawables.
     }
 }

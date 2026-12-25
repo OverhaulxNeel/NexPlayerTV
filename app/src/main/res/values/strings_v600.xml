@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="smb_remember_password">Remember password</string>
+    <string name="settings_dlna">DLNA media servers</string>
+    <string name="settings_dlna_note">Show media servers on your Wi-Fi in Browsing. Read-only.</string>
+    <string name="dlna_title">DLNA</string>
+    <string name="dlna_card_sub">Media servers on your Wi-Fi</string>
+    <string name="dlna_none">No media servers found. Make sure the server is on and on the same Wi-Fi, then reopen DLNA.</string>
+    <string name="dlna_searching">Searching for media servers…</string>
+</resources>

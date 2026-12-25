@@ -1,6 +1,8 @@
 package neel.nex.player;
 
 import android.os.Bundle;
+import android.view.View;
+import android.view.ViewGroup;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -21,6 +23,25 @@ public abstract class ThemedActivity extends AppCompatActivity {
         Themes.applyNightMode(createdTheme);
         Themes.applyTo(this, createdTheme);
         super.onCreate(savedInstanceState);
+        // No whole-screen/activity transition animation.
+        // Screens open and close without a custom window animation
+        // (slide/fade caused ghosting on TV).
+    }
+
+    @Override protected void onPause() {
+        cancelAnimations(getWindow().getDecorView());
+        super.onPause();
+    }
+
+    private static void cancelAnimations(View v) {
+        if (v == null) return;
+        v.animate().cancel();
+        v.clearAnimation();
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++)
+                cancelAnimations(g.getChildAt(i));
+        }
     }
 
     @Override protected void onResume() {

@@ -1,45 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 4.1: About, the design (docs/DESIGN_SPEC.md §4.19): back + title,
-     80dp icon, name, version, blurb, a card of three rows, footer. -->
+<!-- 6.0.1: one-page About. Page never scrolls; identity left,
+     options right in their own scrollable list. All rows visible
+     at 1080p, no cut edges. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:background="?attr/nexBg">
+    android:orientation="vertical" android:background="?attr/nexBg"
+    android:paddingStart="48dp" android:paddingEnd="48dp"
+    android:paddingTop="24dp" android:paddingBottom="24dp">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:gravity="center_vertical"
-        android:paddingStart="32dp" android:paddingEnd="32dp"
-        android:paddingTop="14dp" android:paddingBottom="6dp">
-        <ImageButton android:id="@+id/btnBack" android:layout_width="56dp" android:layout_height="56dp" android:background="?attr/cardBg" android:focusable="true"
-            android:src="@drawable/ic_back" android:contentDescription="@string/audio_back"/>
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageButton android:id="@+id/btnBack" android:layout_width="56dp" android:layout_height="56dp" android:background="@drawable/tv_header_icon_bg" android:focusable="true"
+            android:src="@drawable/ic_back" android:contentDescription="@string/audio_back"
+            android:stateListAnimator="@null" android:elevation="0dp" android:outlineProvider="none"/>
         <TextView style="@style/NexText.ToolbarTitle"
             android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:layout_marginStart="4dp"
+            android:layout_weight="1" android:layout_marginStart="8dp"
             android:text="@string/about_header"/>
     </LinearLayout>
-    <ScrollView android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingStart="64dp" android:paddingEnd="64dp" android:paddingTop="20dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:layout_marginTop="24dp"
+        android:orientation="horizontal">
+        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent"
+            android:layout_weight="4" android:orientation="vertical"
+            android:gravity="center" android:background="@drawable/row_bg"
+            android:padding="36dp">
+            <ImageView android:layout_width="128dp" android:layout_height="128dp"
+                android:src="@mipmap/ic_launcher" android:contentDescription="@string/about_app_icon"/>
+            <TextView style="@style/NexText"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="24dp" android:textSize="30sp" android:textStyle="bold"
+                android:text="@string/home_title"/>
+            <TextView android:id="@+id/tvVersion" style="@style/NexText.Sub"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:textSize="17sp"/>
+            <TextView android:id="@+id/tvAboutText" style="@style/NexText.Secondary"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="20dp" android:gravity="center"
+                android:lineSpacingMultiplier="1.3" android:textSize="16sp"
+                android:text="@string/about_blurb"/>
+            <TextView style="@style/NexText.Caption"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="28dp" android:gravity="center"
+                android:text="@string/about_footer"/>
+        </LinearLayout>
+        <ScrollView android:layout_width="0dp" android:layout_height="match_parent"
+            android:layout_weight="6" android:layout_marginStart="28dp"
+            android:fillViewport="true" android:scrollbars="none">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="vertical" android:gravity="center_horizontal">
-                <ImageView android:layout_width="80dp" android:layout_height="80dp"
-                    android:src="@mipmap/ic_launcher" android:contentDescription="@string/about_app_icon"/>
-                <TextView style="@style/NexText"
-                    android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp" android:textSize="22sp" android:textStyle="bold"
-                    android:text="@string/home_title"/>
-                <TextView android:id="@+id/tvVersion" style="@style/NexText.Sub"
-                    android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"/>
-                <TextView android:id="@+id/tvAboutText" style="@style/NexText.Secondary"
-                    android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:maxWidth="760dp" android:layout_marginTop="14dp"
-                    android:gravity="center" android:lineSpacingMultiplier="1.2"
-                    android:text="@string/about_blurb"/>
-            </LinearLayout>
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
-                android:orientation="vertical" android:background="@drawable/row_bg" android:clipToOutline="true">
+                android:orientation="vertical" android:background="@drawable/row_bg"
+                android:clipToOutline="true" android:padding="10dp">
                 <include android:id="@+id/rowUpdates" layout="@layout/item_setting_row"/>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="?attr/nexDivider"/>
                 <include android:id="@+id/rowLicenses" layout="@layout/item_setting_row"/>
@@ -48,11 +57,6 @@
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="?attr/nexDivider"/>
                 <include android:id="@+id/rowSaveLog" layout="@layout/item_setting_row"/>
             </LinearLayout>
-        </LinearLayout>
-    </ScrollView>
-    <TextView style="@style/NexText.Caption"
-        android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:paddingStart="24dp" android:paddingEnd="24dp" android:paddingBottom="28dp"
-        android:paddingTop="12dp" android:gravity="center"
-        android:text="@string/about_footer"/>
+        </ScrollView>
+    </LinearLayout>
 </LinearLayout>

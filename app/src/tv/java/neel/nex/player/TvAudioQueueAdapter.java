@@ -64,6 +64,10 @@ final class TvAudioQueueAdapter extends RecyclerView.Adapter<TvAudioQueueAdapter
         });
     }
 
+    @Override public void onViewRecycled(QVH h) {
+        super.onViewRecycled(h);
+    }
+
     @Override public int getItemCount() { return titles.size(); }
 
     static class QVH extends RecyclerView.ViewHolder {

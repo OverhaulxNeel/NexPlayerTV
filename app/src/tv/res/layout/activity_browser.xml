@@ -2,8 +2,11 @@
 <!-- TV override of the phone layout: same IDs and structure,
      only bigger text/targets for the 10-foot UI. No blur, no frost.
      v1-tv3 changes:
-     - Header buttons (Back / view mode / star) now use tv_card_bg
-       (blue focus ring) instead of the plain card_bg. ROOT CAUSE of
+     - Header buttons (Back / view mode / star) use
+       @drawable/tv_header_icon_bg, the small-tile shape selector
+       (the tv_card nine-patch via ?attr/cardBg squeezed/clipped
+       square at 56dp), with stateListAnimator/elevation/outline
+       off so no square framework shadow is drawn. ROOT CAUSE of
        the tv2 "favorite toast flipping on its own": the header buttons
        had NO visible focus state, so when D-pad Up moved focus off the
        list onto the star, nothing showed it — and OK then toggled the
@@ -25,31 +28,37 @@
     android:orientation="horizontal" android:background="?attr/nexBg">
     <LinearLayout android:layout_width="0dp" android:layout_height="match_parent"
         android:layout_weight="1" android:orientation="vertical">
+    <!-- clipChildren/clipToPadding false: the star pop (and any
+         header tile) may overflow the row bounds instead of being
+         square-clipped at the padding edge. -->
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:gravity="center_vertical" android:padding="20dp">
+        android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="20dp" android:paddingEnd="20dp" android:paddingTop="20dp" android:paddingBottom="16dp"
+        android:clipChildren="false" android:clipToPadding="false">
         <ImageButton android:id="@+id/btnBack" android:layout_width="56dp" android:layout_height="56dp"
-            android:background="?attr/cardBg" android:src="@drawable/ic_back"
-            android:contentDescription="Back"/>
+            android:background="@drawable/tv_header_icon_bg" android:src="@drawable/ic_back"
+            android:contentDescription="Back"
+            android:stateListAnimator="@null" android:elevation="0dp" android:outlineProvider="none"/>
         <TextView android:id="@+id/tvTitle" android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:layout_marginStart="12dp"
-            android:textSize="24sp" android:textStyle="bold" android:maxLines="1"
+            android:layout_weight="1" android:layout_marginStart="16dp"
+            android:textSize="25sp" android:textStyle="bold" android:letterSpacing="0.01" android:maxLines="1"
             android:ellipsize="end" android:textColor="?attr/nexText"/>
         <!-- v3.0-tv: search — All Videos mode only (gone in every
              other mode; BrowserActivity shows it). Same 56dp
-             ?attr/cardBg tile as the other TV header buttons, same
+             tv_header_icon_bg tile as the other TV header buttons, same
              blue vector icon style (ic_search, ?attr/nexBlueDark
              fill so it follows White/Dimm). -->
         <Button android:id="@+id/btnSort" android:layout_width="wrap_content" android:layout_height="56dp"
-            android:layout_marginStart="8dp" android:minWidth="0dp"
+            android:layout_marginStart="12dp" android:minWidth="0dp"
             android:paddingStart="18dp" android:paddingEnd="18dp"
             android:background="?attr/btnWhite" android:text="@string/sort_name_az"
             android:textColor="?attr/nexBlueDark" android:textSize="16sp" android:textStyle="bold"
             android:stateListAnimator="@null" android:elevation="0dp" android:outlineProvider="none"
             android:visibility="gone"/>
         <ImageButton android:id="@+id/btnSearch" android:layout_width="56dp" android:layout_height="56dp"
-            android:background="?attr/cardBg" android:src="@drawable/ic_search"
+            android:background="@drawable/tv_header_icon_bg" android:src="@drawable/ic_search"
             android:contentDescription="Search videos"
-            android:visibility="gone"/>
+            android:visibility="gone"
+            android:stateListAnimator="@null" android:elevation="0dp" android:outlineProvider="none"/>
         <!-- v3.0.1-tv: 8dp gap before the view-mode button. In 3.0
              the search button and this button had NO gap at all, so
              in All Videos (the only mode where search shows) the two
@@ -58,17 +67,19 @@
              star button already had this same 8dp gap (photo 2:
              grid + star, spaced). Now search/grid matches grid/star. -->
         <ImageButton android:id="@+id/btnViewMode" android:layout_width="56dp" android:layout_height="56dp"
-            android:layout_marginStart="8dp" android:background="?attr/cardBg" android:src="@drawable/ic_grid"
-            android:contentDescription="Toggle list or grid"/>
+            android:layout_marginStart="12dp" android:background="@drawable/tv_header_icon_bg" android:src="@drawable/ic_grid"
+            android:contentDescription="Toggle list or grid"
+            android:stateListAnimator="@null" android:elevation="0dp" android:outlineProvider="none"/>
         <ImageButton android:id="@+id/btnPin" android:layout_width="56dp" android:layout_height="56dp"
-            android:layout_marginStart="8dp" android:background="?attr/cardBg"
-            android:src="@drawable/ic_star" android:contentDescription="Pin to home"/>
+            android:layout_marginStart="12dp" android:background="@drawable/tv_header_icon_bg"
+            android:src="@drawable/ic_star" android:contentDescription="Pin to home"
+            android:stateListAnimator="@null" android:elevation="0dp" android:outlineProvider="none"/>
     </LinearLayout>
     <!-- v3.0-tv: the search field — All Videos mode only, shown
          while the search button is toggled on. Typing filters the
          flat list by filename live. TV-sized: 56dp field on
          ?attr/fieldBg (theme-aware — field_bg / field_bg_dimm),
-         18sp text, 56dp clear button on ?attr/cardBg. Focusing the
+         18sp text, 56dp clear button on tv_header_icon_bg. Focusing the
          field opens the TV on-screen keyboard (BrowserActivity
          requests focus + shows the soft input). -->
     <LinearLayout android:id="@+id/searchRow"
@@ -87,31 +98,33 @@
             android:inputType="text"/>
         <ImageButton android:id="@+id/btnSearchClear"
             android:layout_width="56dp" android:layout_height="56dp"
-            android:layout_marginStart="8dp"
-            android:background="?attr/cardBg" android:src="@drawable/ic_close"
-            android:contentDescription="Clear search"/>
+            android:layout_marginStart="12dp"
+            android:background="@drawable/tv_header_icon_bg" android:src="@drawable/ic_close"
+            android:contentDescription="Clear search"
+            android:stateListAnimator="@null" android:elevation="0dp" android:outlineProvider="none"/>
     </LinearLayout>
     <LinearLayout android:id="@+id/filterChips"
         android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="horizontal" android:gravity="center_vertical"
-        android:layout_marginStart="20dp" android:layout_marginEnd="20dp" android:layout_marginTop="10dp"
+        android:clipChildren="false" android:clipToPadding="false"
+        android:layout_marginStart="20dp" android:layout_marginEnd="20dp" android:layout_marginTop="12dp"
         android:visibility="gone">
         <TextView android:id="@+id/chipAll" android:layout_width="wrap_content" android:layout_height="48dp"
             android:minWidth="96dp" android:gravity="center" android:paddingStart="18dp" android:paddingEnd="18dp"
             android:background="@drawable/tv_filter_chip_bg" android:focusable="true" android:clickable="true"
             android:text="@string/filter_all" android:textSize="16sp" android:textStyle="bold" android:textColor="?attr/nexText"/>
         <TextView android:id="@+id/chip4k" android:layout_width="wrap_content" android:layout_height="48dp"
-            android:layout_marginStart="10dp" android:minWidth="84dp" android:gravity="center"
+            android:layout_marginStart="12dp" android:minWidth="84dp" android:gravity="center"
             android:paddingStart="18dp" android:paddingEnd="18dp"
             android:background="@drawable/tv_filter_chip_bg" android:focusable="true" android:clickable="true"
             android:text="@string/filter_4k" android:textSize="16sp" android:textStyle="bold" android:textColor="?attr/nexText"/>
         <TextView android:id="@+id/chipUnwatched" android:layout_width="wrap_content" android:layout_height="48dp"
-            android:layout_marginStart="10dp" android:minWidth="132dp" android:gravity="center"
+            android:layout_marginStart="12dp" android:minWidth="132dp" android:gravity="center"
             android:paddingStart="18dp" android:paddingEnd="18dp"
             android:background="@drawable/tv_filter_chip_bg" android:focusable="true" android:clickable="true"
             android:text="@string/filter_unwatched" android:textSize="16sp" android:textStyle="bold" android:textColor="?attr/nexText"/>
         <TextView android:id="@+id/chipInProgress" android:layout_width="wrap_content" android:layout_height="48dp"
-            android:layout_marginStart="10dp" android:minWidth="140dp" android:gravity="center"
+            android:layout_marginStart="12dp" android:minWidth="140dp" android:gravity="center"
             android:paddingStart="18dp" android:paddingEnd="18dp"
             android:background="@drawable/tv_filter_chip_bg" android:focusable="true" android:clickable="true"
             android:text="@string/filter_in_progress" android:textSize="16sp" android:textStyle="bold" android:textColor="?attr/nexText"/>
@@ -164,8 +177,9 @@
         android:paddingTop="10dp" android:paddingBottom="10dp"
         android:visibility="gone">
         <ImageButton android:id="@+id/btnSelClose" android:layout_width="48dp" android:layout_height="48dp"
-            android:background="?attr/cardBg" android:src="@drawable/ic_close"
-            android:contentDescription="Exit selection"/>
+            android:background="@drawable/tv_header_icon_bg" android:src="@drawable/ic_close"
+            android:contentDescription="Exit selection"
+            android:stateListAnimator="@null" android:elevation="0dp" android:outlineProvider="none"/>
         <TextView android:id="@+id/tvSelCount" android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1" android:layout_marginStart="12dp"
             android:textSize="17sp" android:textStyle="bold" android:maxLines="1"
@@ -195,7 +209,7 @@
          clean, under the header (the marked area in photo 8324). -->
     <LinearLayout android:id="@+id/lastPlayedChip"
         android:layout_width="wrap_content" android:layout_height="48dp"
-        android:layout_marginStart="20dp" android:layout_marginTop="2dp"
+        android:layout_marginStart="20dp" android:layout_marginTop="8dp"
         android:orientation="horizontal" android:gravity="center_vertical"
         android:background="?attr/cardBg"
         android:paddingStart="14dp" android:paddingEnd="16dp"
@@ -220,7 +234,8 @@
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/mediaList"
         android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
-        android:padding="20dp" android:clipToPadding="false"/>
+        android:paddingStart="20dp" android:paddingEnd="20dp" android:paddingTop="16dp" android:paddingBottom="20dp"
+        android:clipToPadding="false" android:overScrollMode="never"/>
     <TextView android:id="@+id/emptyView"
         android:layout_width="wrap_content" android:layout_height="wrap_content"
         android:layout_gravity="center" android:visibility="gone"
@@ -327,7 +342,8 @@
         <ImageButton android:id="@+id/sideSelClose"
             android:layout_width="48dp" android:layout_height="48dp"
             android:layout_marginTop="12dp"
-            android:background="?attr/cardBg" android:src="@drawable/ic_close"
-            android:contentDescription="Exit selection"/>
+            android:background="@drawable/tv_header_icon_bg" android:src="@drawable/ic_close"
+            android:contentDescription="Exit selection"
+            android:stateListAnimator="@null" android:elevation="0dp" android:outlineProvider="none"/>
     </LinearLayout>
 </LinearLayout>

@@ -11,7 +11,7 @@
     android:orientation="horizontal" android:gravity="center_vertical"
     android:background="?attr/cardBg" android:padding="12dp"
     android:focusable="true"
-    android:layout_marginBottom="8dp">
+    android:layout_marginBottom="12dp">
     <FrameLayout android:id="@+id/itemThumbFrame" android:layout_width="128dp" android:layout_height="72dp" android:clipToOutline="true">
         <ImageView android:id="@+id/itemThumb"
             android:layout_width="match_parent" android:layout_height="match_parent"

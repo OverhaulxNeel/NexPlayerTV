@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 4.1: list row / grid tile: r16 card + divider; a selected row
      (multi-select) gets the accent-soft fill and a 2dp accent border. -->
-<selector xmlns:android="http://schemas.android.com/apk/res/android">
+<selector xmlns:android="http://schemas.android.com/apk/res/android" android:enterFadeDuration="120" android:exitFadeDuration="120">
     <item android:state_activated="true">
         <shape android:shape="rectangle">
             <corners android:radius="16dp"/>

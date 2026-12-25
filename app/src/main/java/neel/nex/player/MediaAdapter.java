@@ -552,6 +552,10 @@ public class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.VH> {
                 : ctx.getString(R.string.row_minutes, (int) min);
     }
 
+    @Override public void onViewRecycled(@NonNull VH h) {
+        super.onViewRecycled(h);
+    }
+
     @Override public int getItemCount() { return items.size(); }
 
     static class VH extends RecyclerView.ViewHolder {

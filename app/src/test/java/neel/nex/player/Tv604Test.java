@@ -1,0 +1,16 @@
+package neel.nex.player;
+import static org.junit.Assert.*;
+import org.junit.Test;import java.io.File;import java.nio.charset.StandardCharsets;import java.nio.file.Files;
+public class Tv604Test{
+ private static String read(String r)throws Exception{for(String c:new String[]{r,"app/"+r}){File f=new File(c);if(f.isFile())return new String(Files.readAllBytes(f.toPath()),StandardCharsets.UTF_8);}fail(r);return "";}
+ @Test public void version()throws Exception{String g=read("build.gradle");assertTrue(g.contains("versionCode 66"));assertTrue(g.contains("versionName '6.0.6'"));}
+ @Test public void noActivityTransition()throws Exception{String t=read("src/main/java/neel/nex/player/ThemedActivity.java");assertFalse(t.contains("overridePendingTransition"));assertFalse(read("src/main/res/values/themes.xml").contains("NexWindowAnim"));}
+ @Test public void starState()throws Exception{String b=read("src/main/java/neel/nex/player/BrowserActionsChunk.java");assertTrue(b.contains("pinned ? R.drawable.ic_star : R.drawable.ic_star_outline"));assertTrue(read("src/tv/res/layout/activity_browser.xml").contains("@drawable/tv_header_icon_bg"));}
+ @Test public void selectorCrossfades()throws Exception{for(String d:new String[]{"card_bg","input_bg","chip_filter_bg","option_bg","row_bg_selectable","favorite_row_bg","tv_header_icon_bg"}){String s=read("src/tv/res/drawable/"+d+".xml");assertTrue(d,s.contains("enterFadeDuration=\"120\""));assertTrue(d,s.contains("exitFadeDuration=\"120\""));}}
+ @Test public void ninePatchSelectorsNoCrossfade()throws Exception{for(String d:new String[]{"btn_primary","btn_primary_dimm","btn_white","btn_white_dimm","btn_danger","btn_danger_dimm","tv_card_bg","tv_card_bg_dimm"}){String s=read("src/tv/res/drawable/"+d+".xml");assertFalse(d,s.contains("FadeDuration"));}}
+ @Test public void noFocusLift()throws Exception{assertFalse(new File("src/main/java/neel/nex/player/FocusLift.java").exists()||new File("app/src/main/java/neel/nex/player/FocusLift.java").exists());for(String f:new String[]{"src/tv/java/neel/nex/player/TvCardPresenter.java","src/main/java/neel/nex/player/MediaAdapter.java","src/main/java/neel/nex/player/SettingsActivity.java","src/main/java/neel/nex/player/BrowserActivity.java"})assertFalse(f,read(f).contains("FocusLift"));assertTrue(read("src/tv/res/drawable/tv_header_icon_bg.xml").contains("nexAccentFg"));}
+ @Test public void spacing()throws Exception{assertTrue(read("src/tv/res/layout/item_media_grid.xml").contains("android:layout_margin=\"4dp\""));assertTrue(read("src/tv/res/layout/activity_browser.xml").contains("paddingStart=\"20dp\""));assertTrue(read("src/tv/res/layout/activity_settings.xml").contains("layout_marginTop=\"14dp\""));}
+ @Test public void scrollFluency()throws Exception{String b=read("src/main/java/neel/nex/player/BrowserActivity.java");assertTrue(b.contains("setItemViewCacheSize(12)"));assertTrue(b.contains("OVER_SCROLL_NEVER"));
+  String a=read("src/tv/java/neel/nex/player/TvAudioPlayerActivity.java");assertTrue(a.contains("queueList.setItemAnimator(null)"));assertTrue(a.contains("queueList.setItemViewCacheSize(8)"));assertTrue(a.contains("OVER_SCROLL_NEVER"));
+  String s=read("src/main/java/neel/nex/player/SmbSetupActivity.java");assertTrue(s.contains("list.setItemAnimator(null)"));assertTrue(s.contains("OVER_SCROLL_NEVER"));}
+}

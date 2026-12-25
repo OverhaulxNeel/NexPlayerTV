@@ -53,6 +53,14 @@ public class SmbSetupActivity extends SmbSetupCredsChunk {
             @Override public void onClick(String row) { openShare(currentHost, row, pendingUser, pendingPass); }
         });
         list.setAdapter(adapter); // v11 fix 4: set ONCE here, never again — scan handlers only notifyDataSetChanged()
+        if (TvUtil.isTelevision(this)) {
+            // Scroll fluency (see BrowserActivity): no row
+            // animator, cached rows, no overscroll glow. Height is
+            // wrap_content inside the page ScrollView, so no fixed size.
+            list.setItemAnimator(null);
+            list.setItemViewCacheSize(8);
+            list.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        }
         btnSignIn = findViewById(R.id.btnSignIn);
         if (btnSignIn != null) {
             // v1.0-tv6 (Bug 1): key icon + "SIGN IN" as one centred unit

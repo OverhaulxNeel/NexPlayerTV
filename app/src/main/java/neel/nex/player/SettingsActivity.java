@@ -162,6 +162,15 @@ public class SettingsActivity extends SettingsAdvancedChunk {
                 prefs.preferSmb1(), new Toggle() {
             @Override public void set(boolean on) { prefs.setPreferSmb1(on); }
         });
+        // 6.0.0: DLNA built-in client, default OFF. The Browsing
+        // entry appears only while on (TvHome refresh on resume).
+        View rowDlna = findViewById(R.id.rowDlna);
+        if (rowDlna != null) {
+            switchRow(rowDlna, R.string.settings_dlna, R.string.settings_dlna_note,
+                    prefs.dlnaEnabled(), new Toggle() {
+                @Override public void set(boolean on) { prefs.setDlnaEnabled(on); if (!on) DlnaClient.stop(); }
+            });
+        }
         // v2.0: Permissions & setup wizard (storage, SMB User Mode, USB).
         valueRow(R.id.rowSetup, R.string.settings_permissions_setup, 0, new Runnable() {
             @Override public void run() {

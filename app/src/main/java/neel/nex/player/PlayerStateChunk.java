@@ -166,6 +166,9 @@ abstract class PlayerStateChunk extends AppCompatActivity {
 
     protected LibVLC libVLC;
     protected MediaPlayer player;
+    /** 6.0.0: Google MediaSession now-playing (TvMediaSession). */
+    protected TvMediaSession mediaSession;
+    protected long mediaSessionDuration = -1;
     /** Open-with (ACTION_VIEW) content:// playback: libVLC's
      *  Media(Uri) only passes the URI to the core as a location and
      *  the core has no content:// access module, so the file is
@@ -494,6 +497,13 @@ abstract class PlayerStateChunk extends AppCompatActivity {
             seekBar.setMax((int) Math.min(len, Integer.MAX_VALUE));
             seekBar.setProgress((int) Math.min(t, Integer.MAX_VALUE));
             long sec = t / 1000;
+            if (mediaSession != null && sec != lastShownSecond) {
+                if (len != mediaSessionDuration) {
+                    mediaSessionDuration = len;
+                    mediaSession.refreshMetadata();
+                }
+                mediaSession.publishState();
+            }
             if (sec != lastShownSecond || len != lastShownLength) {
                 lastShownSecond = sec;
                 lastShownLength = len;

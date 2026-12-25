@@ -182,6 +182,11 @@ abstract class PlayerPanelChunk extends PlayerLockChunk {
             });
             dialog.setOnShowListener(d -> {
                 hideSystemUi();
+                // 6.0.0 polish: panel slides in from the right edge
+                // (translation + alpha only, 180 ms).
+                panel.setTranslationX(48 * getResources().getDisplayMetrics().density);
+                panel.setAlpha(0f);
+                panel.animate().translationX(0f).alpha(1f).setDuration(180).start();
                 LinearLayout col = focusAudio ? audioCol : subCol;
                 if (col.getChildCount() > 0) col.getChildAt(0).requestFocus();
             });

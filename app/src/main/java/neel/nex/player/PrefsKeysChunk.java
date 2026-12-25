@@ -84,6 +84,8 @@ abstract class PrefsKeysChunk {
     static final String LEGACY_SECURE_NAME = "nexplayer_secure";
     // v8 settings.
     public static final String KEY_PREFER_SMB1 = "prefer_smb1"; // default false since v3.4 (SMB2/3 default); true = force SMB1, escape hatch for old servers
+    public static final String KEY_DLNA_ENABLED = "dlna_enabled"; // 6.0.0: built-in DLNA client, default OFF
+    public static final String KEY_SMB1_DEFAULT_OFF_MIGRATED = "smb1_default_off_migrated_v600"; // 6.0.0 one-time flip
     public static final String KEY_NET_CACHING = "net_caching_ms"; // default 1500, like VLC
     public static final String KEY_AUDIO_LANG = "audio_lang"; // "en" default, "none" = off
     public static final String KEY_SUB_LANG = "sub_lang";     // "en" default, "none" = off

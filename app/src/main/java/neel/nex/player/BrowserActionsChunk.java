@@ -78,10 +78,16 @@ abstract class BrowserActionsChunk extends BrowserLifecycleChunk {
         // toast, and the icon never changed, so nobody could tell
         // whether the pin applied or reverted. Now: a pop animation
         // on the star + a toast, ONLY for favourite add/remove.
+        // The pop scales the WHOLE tile (background included), so it
+        // stays small (1.15, was 1.35): at 1.35 the 56dp TV tile
+        // overflowed into its neighbours and read as square-clipped
+        // against the header row. The TV header row also sets
+        // clipChildren/clipToPadding=false so the overflow is never
+        // cut at the padding edge.
         android.view.View star = findViewById(R.id.btnPin);
         if (star != null) {
             android.view.animation.ScaleAnimation pop = new android.view.animation.ScaleAnimation(
-                    1f, 1.35f, 1f, 1.35f,
+                    1f, 1.15f, 1f, 1.15f,
                     android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f,
                     android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f);
             pop.setDuration(140);

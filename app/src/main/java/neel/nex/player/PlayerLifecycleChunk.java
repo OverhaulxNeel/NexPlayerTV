@@ -308,6 +308,7 @@ abstract class PlayerLifecycleChunk extends PlayerReturnChunk {
         }
         handler.removeCallbacksAndMessages(null);
         sleepRunnable = null;
+        if (mediaSession != null) { mediaSession.release(); mediaSession = null; }
         if (player != null) {
             try { player.setEventListener(null); } catch (Exception ignored) {}
             try { player.stop(); } catch (Exception ignored) {}

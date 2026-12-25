@@ -155,9 +155,15 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
         // means nothing for any other server.
         hint.setText("Type it exactly — passwords are case-sensitive.");
         hint.setTextSize(13);
+        // 6.0.0 port (phone 5.3): unticked = this session only.
+        final CheckBox cbRemember = new CheckBox(this);
+        cbRemember.setText(R.string.smb_remember_password);
+        cbRemember.setChecked(!SessionLogins.sessionOnly(host));
+        cbRemember.setFocusable(true);
         layout.addView(etUser);
         layout.addView(etPass);
         layout.addView(cbShow);
+        layout.addView(cbRemember);
         layout.addView(hint);
         // v1-tv4: generic wording — "(your router has a fixed one)"
         // is specific to the author's router; other servers have no fixed
@@ -170,6 +176,7 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
                     @Override public void onClick(DialogInterface d, int which) {
                         smbUser = etUser.getText().toString().trim();
                         smbPass = etPass.getText().toString(); // never trim a password
+                        SessionLogins.setRemember(host, cbRemember.isChecked());
                         // v12: remember the login NOW (see SmbSetupActivity).
                         if (!smbUser.isEmpty()) {
                             new Prefs(BrowserSignInChunk.this).saveServer(host, "", smbUser, smbPass);

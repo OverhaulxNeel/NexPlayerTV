@@ -8,4 +8,13 @@
     <item name="lastPlayedChip" type="id"/>
     <item name="lastPlayedText" type="id"/>
     <item name="tvLockHint" type="id"/>
+    <item name="rowDlna" type="id"/>
+    <item name="btnNextEpisode" type="id"/>
+    <item name="btnSort" type="id"/>
+    <item name="btnSearch" type="id"/>
+    <item name="btnSearchClear" type="id"/>
+    <item name="chipAll" type="id"/>
+    <item name="chip4k" type="id"/>
+    <item name="chipUnwatched" type="id"/>
+    <item name="chipInProgress" type="id"/>
 </resources>

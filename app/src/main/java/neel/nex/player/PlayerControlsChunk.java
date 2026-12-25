@@ -114,6 +114,46 @@ import org.videolan.libvlc.util.VLCVideoLayout;
 abstract class PlayerControlsChunk extends PlayerTrackMatchChunk {
     // Cross-chunk declarations (implemented in a later chunk).
     protected abstract void showCenterChip(String text, int iconRes, long millis);
+    /** 6.0.0: publish this playback to Google media controls.
+     *  Commands forward to the existing controls only. */
+    protected void initMediaSession() {
+        if (mediaSession != null) return;
+        mediaSession = new TvMediaSession(this, new TvMediaSession.Controls() {
+            @Override public boolean isPlaying() {
+                try { return player != null && player.isPlaying() && !seekPreview; }
+                catch (Exception e) { return false; }
+            }
+            @Override public long positionMs() {
+                if (pendingSeekTarget >= 0) return pendingSeekTarget;
+                if (pausedSeekTarget >= 0 && !isPlaying()) return pausedSeekTarget;
+                try { return player == null ? 0 : Math.max(0, player.getTime()); }
+                catch (Exception e) { return 0; }
+            }
+            @Override public long durationMs() {
+                try { return player == null ? 0 : Math.max(0, player.getLength()); }
+                catch (Exception e) { return 0; }
+            }
+            @Override public void play() { if (!isPlaying()) togglePlayPause(); publishSession(); }
+            @Override public void pause() { if (isPlaying()) togglePlayPause(); publishSession(); }
+            @Override public void seekTo(long ms) {
+                requestSeek(ms, !isPlaying());
+                publishSession();
+            }
+            @Override public void next() {
+                android.view.View btnNext = findViewById(R.id.btnNextEpisode);
+                if (btnNext != null && btnNext.getVisibility() == android.view.View.VISIBLE) {
+                    btnNext.performClick();
+                }
+            }
+            @Override public void stop() { finish(); }
+        });
+        mediaSession.setTitle(title);
+    }
+
+    protected void publishSession() {
+        if (mediaSession != null) mediaSession.publishState();
+    }
+
     protected void setPlayIcon(boolean playing) {
         if (btnPlayPause != null) {
             btnPlayPause.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
@@ -176,6 +216,14 @@ abstract class PlayerControlsChunk extends PlayerTrackMatchChunk {
                 player.play();
                 setPlayIcon(true);
             }
+            // 6.0.0 polish: small play/pause pulse (scale only).
+            if (btnPlayPause != null) {
+                btnPlayPause.animate().cancel();
+                btnPlayPause.setScaleX(0.88f);
+                btnPlayPause.setScaleY(0.88f);
+                btnPlayPause.animate().scaleX(1f).scaleY(1f).setDuration(160).start();
+            }
+            publishSession();
         } catch (Exception e) { NexLog.survived("toggle play pause", e); }
     }
 

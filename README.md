@@ -11,15 +11,51 @@ It finds the server on your Wi-Fi, signs in once, remembers the login
 encrypted, and plays everything with real VLC codecs — 1080p series,
 4K HDR movies — on a clean Leanback home screen made for the TV.
 
-Package: `neel.nex.player` · Current version: **5.0.4** (Dec 2026,
-versionCode 52) · Latest release: [v5.0.4](https://github.com/BlankNameUser/NexPlayerTV/releases/tag/v5.0.4).
+Package: `neel.nex.player` · Current version: **6.0.6** (Dec 2026,
+versionCode 66) · Latest release: [v6.0.6](https://github.com/OverhaulxNeel/NexPlayerTV/releases/tag/v6.0.6).
 
-The phone version lives in the separate [NexPlayer](https://github.com/BlankNameUser/NexPlayer) repo.
+The phone version lives in the separate [NexPlayer](https://github.com/OverhaulxNeel/NexPlayer) repo.
 
-## What's new in 5.0.4
+## What's new in 6.0.6
 
-- Intermittent no sound at playback start fixed.
-- Startup volume capture no longer stores a transient 0.
+- Final dead-code cleanup; UI and playback unchanged.
+
+## What's new in 6.0.5
+
+- White inner rectangle inside cards on focus change fixed.
+
+## What's new in 6.0.4
+
+Familiar layout restored, clearer accent focus, smooth selector crossfade, no floating lift or airy spacing.
+
+## What's new in 6.0.3
+
+- No whole-screen transitions; favourite star state is clear again.
+- Floating-air polish: focus crossfades and a slight lift, roomier
+  grid/header/chip/settings spacing, smoother list scrolling.
+
+## What's new in 6.0.2
+
+- Seamless opaque screen transitions: no ghost overlap or double titles.
+
+## What's new in 6.0.1
+
+- One-page About, 25% less-round selectors, debug-log fix, consistent screen motion.
+
+## What's new in 6.0.0
+
+- DLNA media servers, built in and off by default — turn it on in
+  Settings and a DLNA card appears in Browsing. Read-only browse/play.
+- Google now-playing: TV playback shows in phone/Google media
+  controls with play, pause, seek, next and stop.
+- SMB sign-in has a **Remember password** box; unticked keeps the
+  password only until the app closes. Email usernames now play.
+- Prefer SMB 1 is off by default (a stored on flips off once; the
+  toggle stays for old servers).
+- Hardened release build: code/resource shrinking, no backup,
+  HTTPS-only, v2+v3 signing, minimum Android 7 (API 24).
+- Gentle fade/slide polish on controls, panels and listings.
+- Update checks now point at the OverhaulxNeel account.
 
 Full history: [CHANGELOG.md](CHANGELOG.md).
 
@@ -53,6 +89,10 @@ Full history: [CHANGELOG.md](CHANGELOG.md).
 - **Install APKs from the share** — tap an APK in an SMB folder to download
   and install it.
 - **Audio player** — songs open in a proper player with a queue.
+- **DLNA (off by default)** — media servers on your Wi-Fi (a PC, NAS,
+  Jellyfin, Plex) in Browsing, read-only, via libVLC's UPnP.
+- **Google now-playing** — MediaSession title/artwork/state with
+  play/pause/seek/next/stop for phone and Google media controls.
 - **Dimm theme** — a warm theme (coral, ivory, cream, sage) that replaces
   dark mode on TV.
 - **Setup wizard & settings** — permissions and SMB setup in Settings, plus
@@ -70,7 +110,7 @@ playback, and leaves bulk copy unsigned for full speed.
 
 - Engine: prebuilt libVLC **3.6.5** (`org.videolan.android:libvlc-all:3.6.5`, VLC 3.0.22).
 - SMB discovery: JCIFS-ng 2.1.10; browsing is libVLC; copy engine is SMBJ 0.14.0 with jcifs fallback.
-- Java · AGP 8.5.2 · compileSdk / targetSdk 34 · minSdk 23 · Leanback 1.0.0.
+- Java · AGP 8.5.2 · compileSdk / targetSdk 34 · minSdk 24 · Leanback 1.0.0.
 - Tested on a 4K Android TV.
 
 ## Troubleshooting

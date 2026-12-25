@@ -101,6 +101,9 @@ abstract class BrowserLoadChunk extends BrowserPickChunk {
                         if (!fListingKey.equals(shownListingKey)) {
                             shownListingKey = fListingKey;
                             listView.scrollToPosition(0);
+                            // No listing fade-in — the fresh
+                            // listing appears instantly (whole-screen
+                            // animation reverted; TV ghosting).
                         }
                         if (autoplayPending) {
                             autoplayPending = false;
@@ -180,6 +183,8 @@ abstract class BrowserLoadChunk extends BrowserPickChunk {
                                 } else if (mode == MODE_ALL_VIDEOS
                                         && searchFilter.filter != SearchFilter.FILTER_ALL) {
                                     emptyView.setText(R.string.search_no_filter_match);
+                                } else if (mode == MODE_DLNA) {
+                                    emptyView.setText(R.string.dlna_none);
                                 } else {
                                     emptyView.setText(R.string.browser_nothing_here);
                                 }

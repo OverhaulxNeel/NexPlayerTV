@@ -7,18 +7,18 @@
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:orientation="vertical" android:background="?attr/nexBg">
     <ScrollView android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1" android:overScrollMode="never">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingStart="48dp" android:paddingEnd="48dp" android:paddingBottom="24dp">
+        android:paddingStart="48dp" android:paddingEnd="48dp" android:paddingBottom="32dp">
         <TextView style="@style/NexText.ScreenTitle"
             android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_marginTop="20dp" android:layout_marginBottom="-4dp"
+            android:layout_marginTop="24dp" android:layout_marginBottom="-4dp"
             android:text="@string/settings_title"/>
 
         <TextView style="@style/NexText.GroupHead"
             android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_marginStart="4dp" android:layout_marginTop="14dp" android:layout_marginBottom="6dp"
+            android:layout_marginStart="4dp" android:layout_marginTop="14dp" android:layout_marginBottom="8dp"
             android:text="@string/settings_group_appearance"/>
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/row_bg">
@@ -52,7 +52,7 @@
 
         <TextView style="@style/NexText.GroupHead"
             android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_marginStart="4dp" android:layout_marginTop="14dp" android:layout_marginBottom="6dp"
+            android:layout_marginStart="4dp" android:layout_marginTop="14dp" android:layout_marginBottom="8dp"
             android:text="@string/settings_group_playback"/>
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/row_bg">
@@ -69,7 +69,7 @@
 
         <TextView style="@style/NexText.GroupHead"
             android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_marginStart="4dp" android:layout_marginTop="14dp" android:layout_marginBottom="6dp"
+            android:layout_marginStart="4dp" android:layout_marginTop="14dp" android:layout_marginBottom="8dp"
             android:text="@string/settings_group_library"/>
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/row_bg">
@@ -90,11 +90,13 @@
 
         <TextView style="@style/NexText.GroupHead"
             android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_marginStart="4dp" android:layout_marginTop="14dp" android:layout_marginBottom="6dp"
+            android:layout_marginStart="4dp" android:layout_marginTop="14dp" android:layout_marginBottom="8dp"
             android:text="@string/settings_group_network"/>
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:background="@drawable/row_bg">
             <include android:id="@+id/rowSmb1" layout="@layout/item_setting_row"/>
+            <View android:layout_width="match_parent" android:layout_height="1dp" android:background="?attr/nexDivider"/>
+            <include android:id="@+id/rowDlna" layout="@layout/item_setting_row"/>
             <View android:layout_width="match_parent" android:layout_height="1dp" android:background="?attr/nexDivider"/>
             <include android:id="@+id/rowSetup" layout="@layout/item_setting_row"/>
             <View android:layout_width="match_parent" android:layout_height="1dp" android:background="?attr/nexDivider"/>

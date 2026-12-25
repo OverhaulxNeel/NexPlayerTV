@@ -107,6 +107,10 @@ abstract class TvHomeStateChunk extends BrowseSupportFragment {
      *  the Browsing row is only rebuilt when this set actually
      *  changes, so Leanback keeps the D-pad focus where it was. */
     protected List<String> usbCardPaths = new ArrayList<>();
+    /** 6.0.0: whether the Browsing row currently carries the DLNA
+     *  card — part of the rebuild key, so toggling DLNA in Settings
+     *  rebuilds the row on return even when USB state is unchanged. */
+    protected boolean browseDlnaShown = false;
     /** v2.0: USB mount/unmount monitor (VLC ExternalMonitor
      *  pattern: register on start, unregister on stop). */
     protected BroadcastReceiver usbReceiver;

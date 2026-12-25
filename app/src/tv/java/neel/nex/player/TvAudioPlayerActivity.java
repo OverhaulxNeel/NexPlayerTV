@@ -165,6 +165,13 @@ public class TvAudioPlayerActivity extends TvAudioQueueChunk {
                     }
                 }, queueTitleColor, queueIndexColor);
         queueList.setAdapter(queueAdapter);
+        // Scroll fluency: the queue must never animate rows
+        // under D-pad travel (animator null), keep rows cached, no
+        // overscroll glow; its height is fixed by layout weight.
+        queueList.setItemAnimator(null);
+        queueList.setItemViewCacheSize(8);
+        queueList.setHasFixedSize(true);
+        queueList.setOverScrollMode(View.OVER_SCROLL_NEVER);
 
         // Explicit D-pad focus chain (geometric search alone is not
         // trusted on TV): Back Down -> Prev; Prev/Play/Next Left/Right

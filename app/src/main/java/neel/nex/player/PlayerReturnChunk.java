@@ -136,10 +136,16 @@ abstract class PlayerReturnChunk extends PlayerPanelChunk {
     }
 
     protected void showControls() {
+        boolean wasVisible = controlsVisible;
         controlsVisible = true;
         if (controlsBar != null) controlsBar.setVisibility(View.VISIBLE);
         if (topBar != null) topBar.setVisibility(View.VISIBLE);
         if (centerControls != null) centerControls.setVisibility(View.VISIBLE);
+        // 6.0.0 polish: gentle fade-in only on the hidden->shown
+        // edge (alpha only, 160 ms, no layout work — low-RAM safe).
+        if (!wasVisible) {
+            fadeIn(controlsBar); fadeIn(topBar); fadeIn(centerControls);
+        }
         hideSystemUi(); // system bars stay hidden even with controls up
         pokeControls();
         // TV: when the controls appear, focus must land somewhere — if no
@@ -149,13 +155,33 @@ abstract class PlayerReturnChunk extends PlayerPanelChunk {
         }
     }
 
+    private static void fadeIn(View v) {
+        if (v == null) return;
+        v.animate().cancel();
+        v.setAlpha(0f);
+        v.animate().alpha(1f).setDuration(160).start();
+    }
+
     protected void hideControls() {
         controlsVisible = false;
         handler.removeCallbacks(hideControlsRunnable);
-        if (controlsBar != null) controlsBar.setVisibility(View.GONE);
-        if (topBar != null) topBar.setVisibility(View.GONE);
-        if (centerControls != null) centerControls.setVisibility(View.GONE);
+        // 6.0.0 polish: fade out, then GONE. If showControls runs
+        // mid-fade it cancels the animator and restores alpha, so
+        // controls can never end up invisible-but-visible.
+        fadeOutGone(controlsBar); fadeOutGone(topBar); fadeOutGone(centerControls);
         hideSystemUi();
+    }
+
+    private void fadeOutGone(final View v) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return;
+        v.animate().cancel();
+        v.animate().alpha(0f).setDuration(160)
+                .withEndAction(new Runnable() {
+                    @Override public void run() {
+                        if (!controlsVisible) v.setVisibility(View.GONE);
+                        v.setAlpha(1f);
+                    }
+                }).start();
     }
 
     protected void toggleControls() {

@@ -160,6 +160,7 @@ public class PlayerActivity extends PlayerLifecycleChunk {
         trackPrefs = new TrackPrefs(this);
 
         updateHeaderUi(getIntent());
+        initMediaSession(); // 6.0.0: Google now-playing
         seekBar = findViewById(R.id.seekBar);
         if (seekBar != null && Themes.DIMM.equals(prefs.theme())) {
             seekBar.setProgressDrawable(androidx.core.content.ContextCompat.getDrawable(
@@ -378,6 +379,7 @@ public class PlayerActivity extends PlayerLifecycleChunk {
      *  both hide; Back then simply returns to the calling app. */
     protected void updateHeaderUi(Intent intent) {
         ((TextView) findViewById(R.id.tvPlayerTitle)).setText(title == null ? "" : title);
+        if (mediaSession != null) mediaSession.setTitle(title);
         String sub = intent.getStringExtra(EXTRA_SUB_LINE);
         TextView tvSub = findViewById(R.id.tvPlayerSub);
         if (sub != null && !sub.isEmpty()) {

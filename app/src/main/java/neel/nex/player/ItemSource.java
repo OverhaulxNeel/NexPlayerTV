@@ -89,6 +89,16 @@ final class ItemSource {
         // they list like anything else. (.nomedia itself is never a
         // media file, so it never shows either way.)
         boolean showHidden = new Prefs(activity).showNomediaVideos();
+        if (mode == BrowserActivity.MODE_DLNA) {
+            // 6.0.0: read-only UPnP browse (DlnaClient). Root lists
+            // discovered servers; a folder lists its entries.
+            if (currentUri == null || DlnaClient.ROOT_URI.equals(currentUri)) {
+                out.addAll(DlnaClient.discoverServers(activity));
+            } else {
+                out.addAll(DlnaClient.listFolder(activity, currentUri));
+            }
+            return out;
+        }
         if (mode == BrowserActivity.MODE_SMB) {
             // libVLC first (same engine as stock VLC), JCIFS fallback.
             // A server-root URI (smb://host/) returns its shares here.

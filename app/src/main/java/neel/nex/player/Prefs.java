@@ -10,8 +10,31 @@ import java.util.Set;
 /** NexPlayer settings + saved servers + pinned favourites (SharedPreferences). */
 public class Prefs  extends PrefsMigrationChunk {
     public Prefs(Context ctx) { super(ctx); }
-    public boolean preferSmb1() { return safeBoolean(sp, KEY_PREFER_SMB1, false); }
-    public void setPreferSmb1(boolean v) { sp.edit().putBoolean(KEY_PREFER_SMB1, v).apply(); }
+    public boolean preferSmb1() {
+        migrateSmb1DefaultOffOnce();
+        return safeBoolean(sp, KEY_PREFER_SMB1, false);
+    }
+    public void setPreferSmb1(boolean v) {
+        // A deliberate toggle after 6.0.0 must stick: mark the
+        // one-time migration done so it never flips this back.
+        sp.edit().putBoolean(KEY_PREFER_SMB1, v)
+                .putBoolean(KEY_SMB1_DEFAULT_OFF_MIGRATED, true).apply();
+    }
+
+    /** 6.0.0: SMB1/Prefer-SMB1 default OFF, enforced once. A stored
+     *  ON from an older build flips to OFF the first time 6.0.0
+     *  reads it; the Settings toggle remains and any later choice
+     *  (including turning it back on for an old server) sticks. */
+    private void migrateSmb1DefaultOffOnce() {
+        if (safeBoolean(sp, KEY_SMB1_DEFAULT_OFF_MIGRATED, false)) return;
+        sp.edit().putBoolean(KEY_PREFER_SMB1, false)
+                .putBoolean(KEY_SMB1_DEFAULT_OFF_MIGRATED, true).apply();
+    }
+
+    /** 6.0.0: built-in DLNA client. Default OFF; the Browsing entry
+     *  only appears while this is on. */
+    public boolean dlnaEnabled() { return safeBoolean(sp, KEY_DLNA_ENABLED, false); }
+    public void setDlnaEnabled(boolean v) { sp.edit().putBoolean(KEY_DLNA_ENABLED, v).apply(); }
 
     /** Network caching in ms for SMB browsing. VLC's default is 1500. */
     public int networkCachingMs() {
@@ -81,7 +104,7 @@ public class Prefs  extends PrefsMigrationChunk {
 
     /** Verbose/debug libVLC logs to a file in the cache dir. Default false. */
     public boolean verboseLogs() { return safeBoolean(sp, KEY_VERBOSE, false); }
-    public void setVerboseLogs(boolean v) { sp.edit().putBoolean(KEY_VERBOSE, v).apply(); }
+    public void setVerboseLogs(boolean v) { sp.edit().putBoolean(KEY_VERBOSE, v).commit(); }
 
     /** v3.4: delete the verbose libVLC log (cache/vlc.log, written by
      *  PlayerActivity). It can contain play URIs with the SMB login

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 4.1: 48dp text field; 2dp accent border while focused (Rename). -->
-<selector xmlns:android="http://schemas.android.com/apk/res/android">
+<selector xmlns:android="http://schemas.android.com/apk/res/android" android:enterFadeDuration="120" android:exitFadeDuration="120">
     <item android:state_focused="true">
         <shape android:shape="rectangle">
             <corners android:radius="999dp"/>

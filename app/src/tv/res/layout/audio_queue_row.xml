@@ -7,7 +7,7 @@
     android:orientation="horizontal" android:gravity="center_vertical"
     android:background="?attr/cardBg"
     android:paddingStart="16dp" android:paddingEnd="16dp"
-    android:layout_marginBottom="8dp"
+    android:layout_marginBottom="12dp"
     android:focusable="true">
     <TextView android:id="@+id/queueRowIndex"
         android:layout_width="40dp" android:layout_height="wrap_content"

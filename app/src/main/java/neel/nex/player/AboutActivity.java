@@ -177,6 +177,7 @@ public class AboutActivity extends ThemedActivity {
     /** Save a REDACTED copy to public Downloads as
      *  NexPlayer-YYYYMMDD-HHmmss.log. */
     private void saveLog() {
+        DebugLog.seed(this);
         if (!logFile().exists() || logFile().length() == 0) {
             info(R.string.about_log_save, R.string.about_log_none);
             return;

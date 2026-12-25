@@ -91,6 +91,11 @@ public class BrowserActivity extends BrowserSignInChunk {
         if (TvUtil.isTelevision(this)) {
             listView.setItemAnimator(null);
             listView.setHasFixedSize(true);
+            // Scroll fluency: keep a screenful of rows cached
+            // either side of the focus so D-pad travel never waits on
+            // a fresh bind, and never draw the overscroll glow.
+            listView.setItemViewCacheSize(12);
+            listView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         }
         playback.bindLastPlayedChip(findViewById(R.id.lastPlayedChip));
         bindSortButton();
@@ -179,6 +184,11 @@ public class BrowserActivity extends BrowserSignInChunk {
         // the field are the same 56dp ?attr/cardBg header tiles
         // as the other TV header buttons (see the tv layout),
         // and focusing the field opens the TV on-screen keyboard.
+        if (mode == MODE_DLNA) {
+            // 6.0.0: DLNA folders are not pinnable (server URIs are
+            // session discoveries, not stable favourites).
+            findViewById(R.id.btnPin).setVisibility(View.GONE);
+        }
         if (mode == MODE_ALL_VIDEOS) {
             findViewById(R.id.btnPin).setVisibility(View.GONE);
             findViewById(R.id.btnSearch).setVisibility(View.VISIBLE);

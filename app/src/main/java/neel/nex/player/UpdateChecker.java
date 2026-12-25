@@ -23,9 +23,9 @@ import java.util.Locale;
  *  never an error dialog for the background check. */
 final class UpdateChecker {
     static final String LATEST_RELEASE_API =
-            "https://api.github.com/repos/BlankNameUser/NexPlayerTV/releases/latest";
+            "https://api.github.com/repos/OverhaulxNeel/NexPlayerTV/releases/latest";
     static final String RELEASES_PAGE =
-            "https://github.com/BlankNameUser/NexPlayerTV/releases/latest";
+            "https://github.com/OverhaulxNeel/NexPlayerTV/releases/latest";
 
     static final class Result {
         boolean ok;

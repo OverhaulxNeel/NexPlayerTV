@@ -1,0 +1,319 @@
+package neel.nex.player;
+
+import android.content.Context;
+import android.net.Uri;
+import android.net.wifi.WifiManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+
+import org.videolan.libvlc.LibVLC;
+import org.videolan.libvlc.Media;
+import org.videolan.libvlc.MediaDiscoverer;
+import org.videolan.libvlc.MediaList;
+import org.videolan.libvlc.interfaces.IMedia;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** 6.0.0: built-in DLNA/UPnP client (TV has no modules). Adapted
+ *  from the phone host's LanMedia (5.3, behind the DLNA module):
+ *  discovery and folder listing go through libVLC's "upnp"
+ *  discoverer and network parse, over libVLC's native sockets, so
+ *  the cleartext-HTTP block is untouched and no Java code talks
+ *  HTTP. Read-only: browse + play via the existing browser/player.
+ *  Default OFF (Prefs.dlnaEnabled); nothing here runs until the
+ *  user turns it on and opens the DLNA entry. One discoverer is
+ *  kept warm while DLNA is in use (the phone lesson: a listing
+ *  that had to start UPnP from scratch failed); stop() on toggle
+ *  off releases it and the multicast lock. */
+final class DlnaClient {
+    static final String ROOT_URI = "nexplayer://dlna";
+    private static final long LIST_TIMEOUT_MS = 15_000;
+    private static final long DISCOVER_WAIT_MS = 5_000;
+    private static final long PARSED_GRACE_MS = 500;
+    private static final String TAG = "NexDlna";
+    private static final String[] VIDEO_EXT = {
+            "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "3gp", "ts", "m2ts", "vob"};
+    private static final String[] AUDIO_EXT = {
+            "mp3", "flac", "wav", "ogg", "m4a", "aac", "opus", "wma"};
+    private static final String[] IMAGE_EXT = {
+            "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "tif", "tiff"};
+
+    private DlnaClient() {}
+
+    // ---- pure rules (JVM-tested, from phone LanMedia) ----
+
+    /** Kind of a UPnP entry: a directory is a folder; else the
+     *  title's extension, then the URI path's, decides (images are
+     *  "other"); with none, an Artist or Album meta means audio,
+     *  anything else is video (the player plays audio-only too). */
+    static String kindOf(boolean isDirectory, String title, String uri, String artist, String album) {
+        if (isDirectory) return "folder";
+        String k = kindByExt(ext(title));
+        if (k == null) k = kindByExt(ext(path(uri)));
+        if (k != null) return k;
+        if (!empty(artist) || !empty(album)) return "audio";
+        return "video";
+    }
+
+    private static String kindByExt(String e) {
+        if (e == null) return null;
+        for (String v : VIDEO_EXT) if (v.equals(e)) return "video";
+        for (String a : AUDIO_EXT) if (a.equals(e)) return "audio";
+        for (String i : IMAGE_EXT) if (i.equals(e)) return "other";
+        return null;
+    }
+
+    private static String ext(String s) {
+        if (s == null) return null;
+        int slash = s.lastIndexOf('/');
+        String last = slash >= 0 ? s.substring(slash + 1) : s;
+        int dot = last.lastIndexOf('.');
+        if (dot < 0 || dot == last.length() - 1) return null;
+        String e = last.substring(dot + 1).toLowerCase(Locale.ROOT);
+        return e.length() <= 5 && e.matches("[a-z0-9]+") ? e : null;
+    }
+
+    private static String path(String uri) {
+        if (uri == null) return null;
+        int cut = uri.length();
+        int q = uri.indexOf('?'); if (q >= 0) cut = Math.min(cut, q);
+        int h = uri.indexOf('#'); if (h >= 0) cut = Math.min(cut, h);
+        String s = uri.substring(0, cut);
+        int scheme = s.indexOf("://");
+        if (scheme < 0) return s;
+        int slash = s.indexOf('/', scheme + 3);
+        return slash < 0 ? "" : s.substring(slash);
+    }
+
+    /** The server's name as it gives it, without Windows' trailing ':'. */
+    static String serverName(String title) {
+        String t = title == null ? "" : title.trim();
+        while (t.endsWith(":")) t = t.substring(0, t.length() - 1).trim();
+        return t.isEmpty() ? "Media server" : t;
+    }
+
+    /** upnp:// or http:// with a literal private / link-local
+     *  address; no login, no host names (phone LanMedia rule). */
+    static boolean listable(String uri) {
+        if (uri == null) return false;
+        String rest;
+        if (uri.startsWith("upnp://")) rest = uri.substring(7);
+        else if (uri.startsWith("http://")) rest = uri.substring(7);
+        else return false;
+        int slash = rest.indexOf('/');
+        String auth = slash >= 0 ? rest.substring(0, slash) : rest;
+        int q = auth.indexOf('?');
+        if (q >= 0) auth = auth.substring(0, q);
+        if (auth.isEmpty() || auth.indexOf('@') >= 0) return false;
+        if (auth.startsWith("[")) {
+            int close = auth.indexOf(']');
+            if (close < 0) return false;
+            String v6 = auth.substring(1, close).toLowerCase(Locale.ROOT);
+            return v6.startsWith("fe8") || v6.startsWith("fe9") || v6.startsWith("fea")
+                    || v6.startsWith("feb") || v6.startsWith("fc") || v6.startsWith("fd");
+        }
+        int colon = auth.indexOf(':');
+        String host = colon >= 0 ? auth.substring(0, colon) : auth;
+        String[] p = host.split("\\.", -1);
+        if (p.length != 4) return false;
+        int[] o = new int[4];
+        for (int i = 0; i < 4; i++) {
+            if (!p[i].matches("\\d{1,3}")) return false;
+            o[i] = Integer.parseInt(p[i]);
+            if (o[i] > 255) return false;
+        }
+        return o[0] == 10
+                || (o[0] == 172 && o[1] >= 16 && o[1] <= 31)
+                || (o[0] == 192 && o[1] == 168)
+                || (o[0] == 169 && o[1] == 254);
+    }
+
+    private static boolean empty(String s) { return s == null || s.trim().isEmpty(); }
+
+    // ---- runtime (libVLC) ----
+
+    private static LibVLC lib;
+    private static MediaDiscoverer discoverer;
+    private static MediaList servers;
+    private static WifiManager.MulticastLock multicastLock;
+    private static final Map<String, MediaItem> FOUND = new LinkedHashMap<>();
+
+    private static synchronized LibVLC lib(Context c) {
+        if (lib == null && c != null) {
+            ArrayList<String> options = new ArrayList<>();
+            options.add("--no-video-title-show");
+            lib = new LibVLC(c.getApplicationContext(), options);
+        }
+        return lib;
+    }
+
+    private static synchronized void ensureDiscovery(Context c) {
+        if (discoverer != null || lib(c) == null) return;
+        try {
+            WifiManager wifi = (WifiManager) c.getApplicationContext()
+                    .getSystemService(Context.WIFI_SERVICE);
+            if (wifi != null) {
+                multicastLock = wifi.createMulticastLock("nexplayer-dlna");
+                multicastLock.setReferenceCounted(false);
+                multicastLock.acquire();
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "multicast lock failed", t);
+        }
+        try {
+            discoverer = new MediaDiscoverer(lib, "upnp");
+            servers = discoverer.getMediaList();
+            servers.setEventListener(DlnaClient::onServerEvent, null);
+            discoverer.start();
+        } catch (Throwable t) {
+            Log.w(TAG, "dlna discovery failed", t);
+        }
+    }
+
+    private static void onServerEvent(MediaList.Event ev) {
+        if (ev == null || ev.media == null) return;
+        MediaItem item = toServerItem(ev.media);
+        if (item == null) return;
+        synchronized (DlnaClient.class) {
+            if (ev.type == MediaList.Event.ItemAdded) FOUND.put(item.uri, item);
+            else if (ev.type == MediaList.Event.ItemDeleted) FOUND.remove(item.uri);
+        }
+    }
+
+    private static MediaItem toServerItem(IMedia m) {
+        try {
+            Uri u = m.getUri();
+            if (u == null) return null;
+            String uri = u.toString();
+            if (!listable(uri)) return null;
+            return new MediaItem(serverName(m.getMeta(IMedia.Meta.Title)),
+                    uri, true, false, 0, "folder");
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Servers found so far. Blocks the calling (background) thread
+     *  up to DISCOVER_WAIT_MS on first open so the list is not
+     *  empty while UPnP answers; later opens return at once with
+     *  what is known (the discoverer stays warm). */
+    static List<MediaItem> discoverServers(Context c) {
+        ensureDiscovery(c);
+        long deadline = System.currentTimeMillis() + DISCOVER_WAIT_MS;
+        while (System.currentTimeMillis() < deadline) {
+            synchronized (DlnaClient.class) {
+                if (!FOUND.isEmpty()) break;
+            }
+            try { Thread.sleep(250); } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        // Brief settle so a second server answering right behind
+        // the first is not missed on the first open.
+        try { Thread.sleep(600); } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        synchronized (DlnaClient.class) {
+            return new ArrayList<>(FOUND.values());
+        }
+    }
+
+    /** Lists a UPnP folder. Blocking: call off the main thread.
+     *  Empty list on failure (the browser shows its empty state). */
+    static List<MediaItem> listFolder(Context c, String uri) {
+        if (!listable(uri)) return new ArrayList<>();
+        ensureDiscovery(c);
+        LibVLC l = lib(c);
+        if (l == null) return new ArrayList<>();
+        final List<MediaItem> out = Collections.synchronizedList(new ArrayList<>());
+        final CountDownLatch done = new CountDownLatch(1);
+        final AtomicBoolean parsed = new AtomicBoolean(false);
+        final Handler main = new Handler(Looper.getMainLooper());
+        Media media = null;
+        MediaList subs = null;
+        try {
+            media = new Media(l, Uri.parse(uri));
+            subs = media.subItems();
+            subs.setEventListener(ev -> {
+                if (ev == null) return;
+                if (ev.type == MediaList.Event.ItemAdded && ev.media != null) {
+                    MediaItem e = toEntry(ev.media);
+                    if (e != null) out.add(e);
+                } else if (ev.type == MediaList.Event.EndReached) {
+                    done.countDown();
+                }
+            }, null);
+            media.setEventListener(ev -> {
+                if (ev != null && ev.type == IMedia.Event.ParsedChanged) {
+                    parsed.set(true);
+                    main.postDelayed(done::countDown, PARSED_GRACE_MS);
+                }
+            });
+            if (!media.parseAsync(IMedia.Parse.ParseNetwork, 0)) return new ArrayList<>();
+            boolean finished = done.await(LIST_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            if (!finished && out.isEmpty()) return new ArrayList<>();
+            List<MediaItem> result = new ArrayList<>();
+            for (MediaItem e : out) {
+                if (e.isDirectory || e.isVideo() || e.isAudio()) result.add(e);
+            }
+            return result;
+        } catch (Throwable e) {
+            Log.w(TAG, "dlna list failed", e);
+            return new ArrayList<>();
+        } finally {
+            try { if (subs != null) subs.setEventListener(null, null); } catch (Throwable ignored) {}
+            try { if (media != null) media.setEventListener(null); } catch (Throwable ignored) {}
+            try { if (subs != null) subs.release(); } catch (Throwable ignored) {}
+            try { if (media != null) media.release(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static MediaItem toEntry(IMedia m) {
+        try {
+            Uri u = m.getUri();
+            if (u == null) return null;
+            String uri = u.toString();
+            boolean dir = m.getType() == IMedia.Type.Directory;
+            String title = m.getMeta(IMedia.Meta.Title);
+            if (empty(title)) {
+                String seg = u.getLastPathSegment();
+                title = Uri.decode(seg == null ? uri : seg);
+            }
+            String kind = kindOf(dir, title, uri,
+                    m.getMeta(IMedia.Meta.Artist), m.getMeta(IMedia.Meta.Album));
+            if ("other".equals(kind)) return null;
+            return new MediaItem(title.trim(), uri, dir, false, 0, kind);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Toggle off: stop discovery, drop the multicast lock and the
+     *  found list. The LibVLC instance is kept for a later re-enable
+     *  (recreating it per toggle is the expensive part). */
+    static synchronized void stop() {
+        FOUND.clear();
+        try {
+            if (servers != null) { servers.setEventListener(null, null); servers.release(); }
+            if (discoverer != null) { discoverer.stop(); discoverer.release(); }
+        } catch (Throwable t) {
+            Log.w(TAG, "dlna stop failed", t);
+        }
+        servers = null;
+        discoverer = null;
+        try {
+            if (multicastLock != null && multicastLock.isHeld()) multicastLock.release();
+        } catch (Throwable ignored) {}
+        multicastLock = null;
+    }
+}

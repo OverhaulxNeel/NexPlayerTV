@@ -112,6 +112,10 @@ abstract class BrowserStateChunk extends AppCompatActivity {
      *  external subtitles instead (see onItemClick /
      *  collectSubtitles). */
     public static final int MODE_ALL_VIDEOS = 3;
+    /** 6.0.0: DLNA media servers (built-in, default OFF in
+     *  Settings). Root URI is DlnaClient.ROOT_URI (server list);
+     *  folders are upnp:// / http:// URIs. Read-only. */
+    public static final int MODE_DLNA = 4;
 
     int mode;
     String currentUri;
