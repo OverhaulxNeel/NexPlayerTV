@@ -339,6 +339,38 @@ abstract class SmbScanChunk extends SmbStateChunk {
         return out;
     }
 
+    /** True when a full scan can sweep a subnet (Wi-Fi DHCP known).
+     *  Only then is a completed scan authoritative for discovered
+     *  servers: without a subnet (e.g. Ethernet) the sweep probes
+     *  nothing, so absence proves nothing and nothing is pruned. */
+    public static boolean hasScanSubnet(Context ctx) {
+        return wifiSubnetBase(ctx) != null;
+    }
+
+    /** Display list after a completed scan: live results plus every
+     *  saved host (saved servers are never auto-deleted by a scan),
+     *  deduped by address/name. Cached/quick results are NOT merged
+     *  here — a discovered server the full scan no longer finds is
+     *  stale and drops out instead of living forever. */
+    public static List<SmbServer> mergeLiveAndSaved(
+            List<SmbServer> live, Set<String> savedHosts) {
+        List<SmbServer> out = new ArrayList<>(live);
+        if (savedHosts != null) {
+            for (String host : savedHosts) {
+                if (host == null || host.isEmpty()) continue;
+                boolean known = false;
+                for (SmbServer f : out) {
+                    if (f.address.equals(host)
+                            || f.name.equalsIgnoreCase(host)) {
+                        known = true; break;
+                    }
+                }
+                if (!known) out.add(new SmbServer(host, host));
+            }
+        }
+        return out;
+    }
+
     /** Remember servers for instant display next time (max 10, last-used first). */
     public static void cacheServers(Context ctx, List<SmbServer> servers) {
         try {
@@ -355,6 +387,27 @@ abstract class SmbScanChunk extends SmbStateChunk {
                 set.add(s.name + "|" + s.address);
             }
             new Prefs(ctx).setCachedServers(set);
+        } catch (Exception ignored) {}
+    }
+
+    /** Remove one discovered (unsaved) server from the discovery
+     *  cache — the manual escape for a stale row, including on a
+     *  network where no subnet sweep can prune it. A later scan
+     *  that finds it live will show it again; saved logins and
+     *  all other stored data are untouched. */
+    public static void removeCachedServer(Context ctx, SmbServer server) {
+        if (server == null) return;
+        final String addr = DataWipe.normalizeHost(server.address);
+        final String name = DataWipe.normalizeHost(server.name);
+        try {
+            new Prefs(ctx).removeCachedServersMatching(
+                    new DataWipe.KeyMatcher() {
+                        @Override public boolean matches(String key) {
+                            String k = DataWipe.normalizeHost(key);
+                            return !k.isEmpty()
+                                    && (k.equals(addr) || k.equals(name));
+                        }
+                    });
         } catch (Exception ignored) {}
     }
 

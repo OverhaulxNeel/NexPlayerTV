@@ -55,6 +55,7 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
         // login was saved (v12 recording, frame f012). Refresh it
         // every time we come back.
         refreshManualForm();
+        refreshSavedHosts();
     }
 
     /** v13: pre-fill the manual username/password fields from the
@@ -92,7 +93,26 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
     protected void onServerLongClick(final SmbClient.SmbServer server) {
         String[] saved = new Prefs(this).credsFor(server.address);
         if (saved == null) {
-            askCredentialsForServer(server.address, "");
+            // Discovered but never signed in: offer Remove (stale
+            // rows had no escape before) as well as sign-in.
+            new AlertDialog.Builder(this)
+                    .setTitle(server.name)
+                    .setMessage(getString(
+                            R.string.smb_remove_discovered_msg, server.name))
+                    .setPositiveButton(R.string.smb_remove_discovered,
+                            new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int which) {
+                            removeDiscoveredServer(server);
+                        }
+                    })
+                    .setNegativeButton(R.string.smb_sign_in,
+                            new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int which) {
+                            askCredentialsForServer(server.address, "");
+                        }
+                    })
+                    .setNeutralButton(android.R.string.cancel, null)
+                    .show();
             return;
         }
         // 4.5.0: Forget is a TOTAL WIPE for this host (login,
@@ -113,6 +133,28 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
                 })
                 .setNeutralButton(android.R.string.cancel, null)
                 .show();
+    }
+
+    /** Remove a discovered-but-unsaved server row and its cache
+     *  entry. No login/history exists to wipe; a scan that finds
+     *  it live again will list it again. */
+    protected void removeDiscoveredServer(final SmbClient.SmbServer server) {
+        listingGen++; // in-flight scan must not resurrect/cache it
+        stopScanFeedback();
+        SmbClient.removeCachedServer(this, server);
+        String normalized = DataWipe.normalizeHost(server.address);
+        String normalizedName = DataWipe.normalizeHost(server.name);
+        java.util.Iterator<SmbClient.SmbServer> it = foundServers.iterator();
+        while (it.hasNext()) {
+            SmbClient.SmbServer f = it.next();
+            if (normalized.equals(DataWipe.normalizeHost(f.address))
+                    || normalizedName.equals(DataWipe.normalizeHost(f.name))) {
+                it.remove();
+            }
+        }
+        if (adapter != null) adapter.notifyDataSetChanged();
+        if (status != null) status.setText(getString(
+                R.string.smb_removed_discovered, server.name));
     }
 
     /** 4.5.0: forget a server completely (DataWipe.purgeHost).
@@ -236,28 +278,41 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
                                 : getResources().getQuantityString(R.plurals.smb_servers_found, quick.size(), quick.size()));
                     }
                 });
-                final List<SmbClient.SmbServer> found = smb.scanServers(selfSmbSetupActivity());
+                final List<SmbClient.SmbServer> live = smb.scanServers(selfSmbSetupActivity());
                 Set<String> saved = new Prefs(selfSmbSetupActivity()).savedHosts();
-                for (String host : saved) {
-                    boolean known = false;
-                    for (SmbClient.SmbServer f : found) {
-                        if (f.address.equals(host) || f.name.equalsIgnoreCase(host)) { known = true; break; }
+                // A completed subnet sweep is authoritative for
+                // DISCOVERED servers: one it no longer finds (e.g. a
+                // phone SMB module that was switched off) is stale
+                // and must drop out of the list and the cache.
+                // Merging phase-1/cached results back in here (the
+                // old code) re-cached it on every scan, so it lived
+                // forever and Scan could never remove it. Saved
+                // hosts are different: always shown, never deleted
+                // by a scan, and not written into the discovery
+                // cache. Without a subnet to sweep (Ethernet) the
+                // scan proves nothing, so keep the old merge.
+                final boolean authoritative =
+                        SmbClient.hasScanSubnet(selfSmbSetupActivity());
+                final List<SmbClient.SmbServer> found;
+                if (authoritative) {
+                    // 4.5.0: a forget during the sweep must not let
+                    // this stale scan re-cache the forgotten host.
+                    if (gen == listingGen) {
+                        SmbClient.cacheServers(selfSmbSetupActivity(), live);
                     }
-                    if (!known && !host.isEmpty()) found.add(new SmbClient.SmbServer(host, host));
-                }
-                // Merge phase-1 results (a cached server the sweep
-                // missed this time is still worth showing).
-                for (SmbClient.SmbServer q : quick) {
-                    boolean known = false;
-                    for (SmbClient.SmbServer f : found) {
-                        if (f.address.equals(q.address)) { known = true; break; }
+                    found = SmbClient.mergeLiveAndSaved(live, saved);
+                } else {
+                    found = SmbClient.mergeLiveAndSaved(live, saved);
+                    for (SmbClient.SmbServer q : quick) {
+                        boolean known = false;
+                        for (SmbClient.SmbServer f : found) {
+                            if (f.address.equals(q.address)) { known = true; break; }
+                        }
+                        if (!known) found.add(q);
                     }
-                    if (!known) found.add(q);
-                }
-                // 4.5.0: a forget during the sweep must not let
-                // this stale scan re-cache the forgotten host.
-                if (gen == listingGen) {
-                    SmbClient.cacheServers(selfSmbSetupActivity(), found);
+                    if (gen == listingGen) {
+                        SmbClient.cacheServers(selfSmbSetupActivity(), found);
+                    }
                 }
                 runOnUiThread(new Runnable() {
                     @Override public void run() {

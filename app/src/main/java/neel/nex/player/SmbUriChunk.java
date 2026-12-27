@@ -7,7 +7,6 @@ import java.util.Properties;
 import jcifs.CIFSContext;
 import jcifs.config.PropertyConfiguration;
 import jcifs.context.BaseContext;
-import jcifs.context.SingletonContext;
 import jcifs.smb.NtlmPasswordAuthenticator;
 import jcifs.smb.SmbFile;
 
@@ -118,16 +117,15 @@ abstract class SmbUriChunk extends SmbFilesChunk {
      *
      *  Built from the SAME SmbClient.defaultProperties() as the shared
      *  context — same minVersion for this client's "Prefer SMB 1"
-     *  setting, same no-signing, same timeouts — so a worker never
-     *  negotiates a different dialect than the browser (signing
-     *  follows the copy decision for the mode — see SmbSigning).
-     *  Same three
-     *  attempts as buildContextInBackground
-     *  (full properties, minimal properties, SingletonContext) —
-     *  except the SingletonContext fallback is useless here (it
-     *  would share the pool again), so it is skipped and null is
-     *  returned instead: the caller falls that worker back to the
-     *  shared context, never fails the whole copy. Must be called
+     *  setting, same timeouts — so a worker never negotiates a
+     *  different dialect than the browser (signing follows the
+     *  copy decision for the mode — see SmbSigning).
+     *  Same two attempts as the base context (full properties,
+     *  then minimal properties, both via applySigning); no
+     *  default-context fallback, so null is returned instead and
+     *  the caller decides (FileCopier fails closed when the
+     *  shared base signing differs from the copy decision).
+     *  Must be called
      *  OFF the UI thread (context construction does a network
      *  lookup when laddr is unset) — the copy workers are
      *  background threads. The caller MUST close the context with
@@ -207,7 +205,8 @@ abstract class SmbUriChunk extends SmbFilesChunk {
      *  Only an '@' before the first '/' is userinfo — an '@' later in
      *  the path is part of a filename. */
     public static String stripCredentials(String smbUri) {
-        if (smbUri == null || !smbUri.startsWith("smb://")) return smbUri;
+        if (smbUri == null
+                || !smbUri.regionMatches(true, 0, "smb://", 0, 6)) return smbUri;
         String rest = smbUri.substring("smb://".length());
         int at = userinfoAt(rest);
         return at >= 0 ? "smb://" + rest.substring(at + 1) : smbUri;

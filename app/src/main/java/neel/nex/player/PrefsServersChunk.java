@@ -59,6 +59,15 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
      *  Empty-user logins are NOT saved: guest is not a saved login. */
     public void saveServer(String host, String share, String user, String pass) {
         if (host == null || host.isEmpty()) return;
+        // Guest saves nothing — and must not delete a saved login
+        // either (the old empty-user write dropped the host entry).
+        // Empty user is never persisted; Forget is the removal path.
+        if (user == null || user.isEmpty()) return;
+        // A forgotten-but-unanswered host cannot be re-saved by a
+        // stale/auto callback: that resurrected the forgotten
+        // login. Explicit Connect/Guest/manual clears the marker
+        // first (DataWipe.clearForgotten), so a user re-add saves.
+        if (DataWipe.wasForgotten(host)) return;
         List<SavedServer> existing =
                 PrefsMigrationChunk.parseServersJson(storedServersJson());
         boolean adding = user != null && !user.isEmpty();
@@ -280,6 +289,16 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
             }
         }
         return null;
+    }
+
+    /** Saved login for AUTOMATIC use (thumbnail/metadata,
+     *  copy/delete saved fallback, probe): only on the recorded
+     *  home network (SecUtil.trustedForAutoAuth); elsewhere or
+     *  unknown, null so the caller prompts/skips instead of
+     *  sending the login to a same-IP stranger. Explicit user
+     *  connects use credsFor() and record the identity. */
+    public String[] autoCredsFor(String host) {
+        return SecUtil.trustedForAutoAuth(appCtx) ? credsFor(host) : null;
     }
 
     protected String storedServersJson() {

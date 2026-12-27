@@ -36,6 +36,8 @@ abstract class SmbSetupSharesChunk extends SmbSetupListChunk {
         // a forget, and only until it is answered once.
         String[] saved = new Prefs(this).credsFor(currentHost);
         if (saved != null) {
+            // Explicit tap on a saved server = user connect.
+            SecUtil.recordHomeIdentity(this);
             // Saved credentials exist: use them directly, silently, no
             // re-prompt — like VLC. Login alone, VLC handles the
             // rest: open the server root (smb://host/) in

@@ -9,7 +9,6 @@ import java.util.Properties;
 import jcifs.CIFSContext;
 import jcifs.config.PropertyConfiguration;
 import jcifs.context.BaseContext;
-import jcifs.context.SingletonContext;
 import jcifs.smb.SmbFile;
 
 /**
@@ -119,11 +118,7 @@ public class SmbClient  extends SmbUriChunk {
         // SMB2/3 still negotiates up.
         p.setProperty("jcifs.smb.client.minVersion", preferSmb1 ? "SMB1" : "SMB202");
         p.setProperty("jcifs.smb.client.maxVersion", "SMB311");
-        // Signing follows the Settings mode (see SmbSigning):
-        // preferred + IPC-enforced together, on or off as one
-        // decision — never one without the other.
-        p.setProperty("jcifs.smb.client.signingPreferred", String.valueOf(signing));
-        p.setProperty("jcifs.smb.client.ipcSigningEnforced", String.valueOf(signing));
+        applySigning(p, signing);
         p.setProperty("jcifs.smb.client.useExtendedSecurity", "true");
         // v3.4: NEVER send a password in plain text, even if a
         // server asks for it — a fake server on the Wi-Fi could ask
@@ -182,8 +177,7 @@ public class SmbClient  extends SmbUriChunk {
         minimal.setProperty("jcifs.smb.client.minVersion", preferSmb1 ? "SMB1" : "SMB202");
         minimal.setProperty("jcifs.smb.client.maxVersion", "SMB311");
         minimal.setProperty("jcifs.smb.client.disablePlainTextPasswords", "true");
-        minimal.setProperty("jcifs.smb.client.signingPreferred", String.valueOf(signing));
-        minimal.setProperty("jcifs.smb.client.ipcSigningEnforced", String.valueOf(signing));
+        applySigning(minimal, signing);
         minimal.setProperty("jcifs.smb.client.useExtendedSecurity", "true");
         String lanIp = localLanIpv4();
         if (lanIp != null) {
@@ -191,6 +185,16 @@ public class SmbClient  extends SmbUriChunk {
             minimal.setProperty("jcifs.smb.client.laddr", lanIp);
         }
         return minimal;
+    }
+
+    /** THE one place JCIFS signing properties are set, shared by
+     *  the full and minimal sets (base context and every copy
+     *  worker): signingPreferred and ipcSigningEnforced always
+     *  carry the same already-resolved decision — never one
+     *  without the other, never a hardcoded literal. */
+    protected static void applySigning(Properties p, boolean signing) {
+        p.setProperty("jcifs.smb.client.signingPreferred", String.valueOf(signing));
+        p.setProperty("jcifs.smb.client.ipcSigningEnforced", String.valueOf(signing));
     }
 
     protected SmbClient(boolean preferSmb1, String signingMode, Context appCtx) {

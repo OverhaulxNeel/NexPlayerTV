@@ -247,6 +247,140 @@ final class SecUtil {
         } catch (Exception ignored) {}
     }
 
+
+    // ------------------------------------------------- home-network gate
+    // Automatic use of a saved SMB login (thumbnail/metadata,
+    // copy/delete/rename saved fallback, existence probe) only on
+    // the network where the user last explicitly connected:
+    // recorded default-gateway IP + MAC must both equal the
+    // current ones. Unknown on either side = not trusted (the
+    // caller prompts/skips; explicit user connect always works
+    // and re-records). No SSID, no location permission: gateway
+    // from the default route (Wi-Fi or Ethernet), MAC from ARP.
+    private static final String HOME_PREFS = "nex_home_gate";
+
+    /** Pure decision, unit-tested: trusted only when recorded and
+     *  current gateway IP and MAC are all known and equal. */
+    static boolean identityMatches(String recIp, String recMac,
+                                   String curIp, String curMac) {
+        String rMac = normalizeMac(recMac), cMac = normalizeMac(curMac);
+        return recIp != null && !recIp.isEmpty() && recIp.equals(curIp)
+                && rMac != null && rMac.equals(cMac);
+    }
+
+    /** Lowercase colon MAC, or null when unknown/invalid/zero. */
+    static String normalizeMac(String mac) {
+        if (mac == null) return null;
+        String m = mac.trim().toLowerCase(java.util.Locale.US)
+                .replace('-', ':');
+        if (!m.matches("[0-9a-f]{2}(:[0-9a-f]{2}){5}")) return null;
+        return "00:00:00:00:00:00".equals(m) ? null : m;
+    }
+
+    /** MAC for an IP from /proc/net/arp text, or null. Pure. */
+    static String parseArpMac(String arpText, String ip) {
+        if (arpText == null || ip == null) return null;
+        for (String line : arpText.split("\n")) {
+            String[] f = line.trim().split("\\s+");
+            if (f.length >= 4 && ip.equals(f[0])) {
+                String mac = normalizeMac(f[3]);
+                if (mac != null) return mac;
+            }
+        }
+        return null;
+    }
+
+    /** Current default-gateway IP (Ethernet or Wi-Fi), or null. */
+    static String currentGatewayIp(Context ctx) {
+        try {
+            android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) ctx
+                            .getApplicationContext().getSystemService(
+                                    Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                android.net.Network net = cm.getActiveNetwork();
+                android.net.LinkProperties lp = net == null ? null
+                        : cm.getLinkProperties(net);
+                if (lp != null) {
+                    for (android.net.RouteInfo r : lp.getRoutes()) {
+                        if (r.isDefaultRoute() && r.getGateway() != null
+                                && r.getGateway() instanceof java.net.Inet4Address) {
+                            return r.getGateway().getHostAddress();
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        // Wi-Fi DHCP fallback (same source as SmbScanChunk).
+        try {
+            android.net.wifi.WifiManager wm =
+                    (android.net.wifi.WifiManager) ctx
+                            .getApplicationContext().getSystemService(
+                                    Context.WIFI_SERVICE);
+            if (wm != null) {
+                android.net.DhcpInfo d = wm.getDhcpInfo();
+                if (d != null && d.gateway != 0) {
+                    int g = d.gateway;
+                    return (g & 0xff) + "." + ((g >> 8) & 0xff) + "."
+                            + ((g >> 16) & 0xff) + "." + ((g >> 24) & 0xff);
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private static String currentGatewayMac(String gatewayIp) {
+        if (gatewayIp == null) return null;
+        try {
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.FileReader("/proc/net/arp"));
+            try {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line).append('\n');
+                }
+                return parseArpMac(sb.toString(), gatewayIp);
+            } finally { br.close(); }
+        } catch (Exception ignored) {
+            return null; // MAC unavailable = unknown, never trusted
+        }
+    }
+
+    /** True only on the recorded home network (see above). */
+    static boolean trustedForAutoAuth(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            android.content.SharedPreferences sp = ctx
+                    .getApplicationContext().getSharedPreferences(
+                            HOME_PREFS, Context.MODE_PRIVATE);
+            String curIp = currentGatewayIp(ctx);
+            return identityMatches(sp.getString("gw_ip", null),
+                    sp.getString("gw_mac", null),
+                    curIp, currentGatewayMac(curIp));
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /** Record the current network identity. Call ONLY from an
+     *  explicit user connect (sign-in Connect, manual CONNECT,
+     *  saved-server/favourite tap) — never from a scan, probe,
+     *  thumbnail or any automatic path, or the gate trusts
+     *  whatever network the TV happens to be on. */
+    static void recordHomeIdentity(Context ctx) {
+        if (ctx == null) return;
+        try {
+            String ip = currentGatewayIp(ctx);
+            if (ip == null) return;
+            ctx.getApplicationContext().getSharedPreferences(
+                    HOME_PREFS, Context.MODE_PRIVATE).edit()
+                    .putString("gw_ip", ip)
+                    .putString("gw_mac", currentGatewayMac(ip))
+                    .apply();
+        } catch (Exception ignored) {}
+    }
+
     /** VAPT: screens and dialogs where a password or API key is typed.
      *  Touches are dropped while another app's window covers ours
      *  (tapjacking), and in release builds the window is kept out of

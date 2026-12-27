@@ -7,7 +7,6 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 
 import jcifs.CIFSContext;
-import jcifs.context.SingletonContext;
 import jcifs.smb.SmbFile;
 
 /**
@@ -130,7 +129,8 @@ abstract class SmbStateChunk {
     protected volatile String contextStartError = "";
     /** v1.6: which construction attempt produced the live context:
      *  "full properties", "minimal properties", or
-     *  "SingletonContext default". "none" when it never started. */
+     *  "none" when it never started (no default-context fallback:
+     *  its defaults lack the signing/hardening decision). */
     protected volatile String contextStartSource = "none";
     public String contextStartError() { return contextStartError; }
     public boolean jcifsStarted() { return baseCtx != null; }

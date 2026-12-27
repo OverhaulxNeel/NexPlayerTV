@@ -54,9 +54,18 @@ final class SmbHostResolver {
         int a = Integer.parseInt(p[0]), b = Integer.parseInt(p[1]);
         // Octets above 255 are not an address (192.168.999.1
         // used to pass and get cached as a server IP).
-        for (String octet : p) if (Integer.parseInt(octet) > 255) return false;
+        if (!validV4(ip)) return false;
         return a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168)
                 || (a == 169 && b == 254);
+    }
+
+    /** Dotted-quad shape with every octet <= 255. */
+    private static boolean validV4(String ip) {
+        if (ip == null || !IPV4.matcher(ip).matches()) return false;
+        for (String octet : ip.split("\\.")) {
+            if (Integer.parseInt(octet) > 255) return false;
+        }
+        return true;
     }
 
     /** [start, end) of the host (without port) in an smb:// address, or null. */
@@ -103,6 +112,40 @@ final class SmbHostResolver {
             }
         }
         return toVlc(uri);
+    }
+
+    /** True when an smb:// name host is not cached yet, so playback
+     *  must run ensureForVlc off the main thread before new Media.
+     *  IP-literal and non-SMB URIs never need it. */
+    static boolean needsNameResolution(String uri) {
+        int[] s = hostSpan(uri);
+        if (s == null) return false;
+        String host = uri.substring(s[0], s[1]);
+        return !isIpLiteral(host)
+                && !CACHE.containsKey(host.toLowerCase(Locale.ROOT));
+    }
+
+    /** Address safe to hand libVLC for playback, or null to refuse
+     *  visibly. A name host that did not resolve to a private /
+     *  link-local IPv4 (unknown name, public answer, no lookup)
+     *  must never reach libVLC raw: it cannot resolve names, and
+     *  a public answer must not be followed. A dotted-quad host
+     *  with an octet above 255 is not an address either. Literal
+     *  IP hosts and non-SMB URIs pass through unchanged, and the
+     *  persisted identity stays the name (see fromVlc). Port and
+     *  userinfo are outside the host span and preserved here;
+     *  the player strips userinfo before new Media. Cache only:
+     *  safe on the main thread after ensureForVlc. */
+    static String playableForVlc(String uri) {
+        int[] s = hostSpan(uri);
+        if (s == null) return uri;
+        String host = uri.substring(s[0], s[1]);
+        if (isIpLiteral(host)) {
+            return IPV4.matcher(host).matches() && !validV4(host) ? null : uri;
+        }
+        String ip = CACHE.get(host.toLowerCase(Locale.ROOT));
+        return ip == null ? null
+                : uri.substring(0, s[0]) + ip + uri.substring(s[1]);
     }
 
     /** An address libVLC returned for a request made as {@code asked}:

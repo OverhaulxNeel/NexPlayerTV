@@ -28,10 +28,7 @@ import android.widget.EditText;
 abstract class SmbSetupCredsChunk extends SmbSetupSharesChunk {
     protected void askCredentialsForServer(final String host, String prefillUser) {
         // One shared designed sign-in dialog (DialogInputs);
-        // this caller keeps only its semantics: remember the
-        // login now (never wait for a successful listing — a
-        // crash or slow server must not lose a typed login),
-        // refresh the saved/manual UI, then open the server
+        // this caller keeps only its semantics: open the server
         // root — VLC lists its shares there.
         DialogInputs.signInDialog(this, host, prefillUser, true,
                 new DialogInputs.SignInCallback() {
@@ -39,15 +36,13 @@ abstract class SmbSetupCredsChunk extends SmbSetupSharesChunk {
                                                     boolean remember) {
                         // Answered: the forget marker never asks again.
                         DataWipe.clearForgotten(host);
+                        SecUtil.recordHomeIdentity(selfSmbSetupActivity());
                         pendingUser = user;
                         pendingPass = pass; // never trimmed (helper)
                         SessionLogins.setRemember(host, remember);
-                        if (!pendingUser.isEmpty()) {
-                            new Prefs(selfSmbSetupActivity())
-                                    .saveServer(host, "", pendingUser, pendingPass);
-                            refreshSavedHosts();
-                            refreshManualForm();
-                        }
+                        // No save here: persisted only once the
+                        // Browser listing proves the login (see
+                        // BrowserSignInChunk.loadShares/BrowserLoad).
                         openShare(host, "", pendingUser, pendingPass);
                     }
                     @Override public void onGuest() {
@@ -89,22 +84,18 @@ abstract class SmbSetupCredsChunk extends SmbSetupSharesChunk {
         // so the Browser shares/folder opens directly, with no
         // sign-in page in between — as before.
         DataWipe.clearForgotten(host);
-        // v12: remember the login NOW (see the dialog CONNECT above).
+        if (!user.isEmpty()) SecUtil.recordHomeIdentity(this);
         // A wrong login is not poison: a later "denied" listing
         // re-prompts in BrowserActivity (its failure path).
         pendingUser = user;
         pendingPass = pass;
         android.widget.CheckBox remember = findViewById(R.id.cbRememberPass);
         if (remember != null) SessionLogins.setRemember(host, remember.isChecked());
-        // Never persist an empty-password login pre-verification:
+        // Never persist pre-verification (empty-password or not):
         // after a forget it resurrected the "Saved login" marker
         // and the keystore supplied the real password silently.
-        // This only skips the SAVE — the connect below still
-        // opens shares/folder directly with what was typed.
-        if (!user.isEmpty() && !pass.isEmpty()) {
-            new Prefs(this).saveServer(host, share, user, pass);
-            refreshSavedHosts();
-        }
+        // The Browser listing saves the login once proven; the
+        // connect below still opens directly with what was typed.
         openShare(host, share, user, pass);
     }
 
@@ -114,8 +105,8 @@ abstract class SmbSetupCredsChunk extends SmbSetupSharesChunk {
         // sign-in dialog, whose callers save before calling). A
         // failed attempt must not poison the saved set, or later
         // taps skip the sign-in prompt and silently try the wrong
-        // password. Credentials are saved by those callers and
-        // after a successful share/folder listing (BrowserActivity).
+        // password. Credentials are saved only after a successful
+        // share/folder listing (BrowserActivity).
         // Blank share (auto-detect): smb://host/ is the server root —
         // BrowserActivity lists its shares, it never opens an empty folder.
         String uri = "smb://" + host + "/" + (share == null ? "" : share);
