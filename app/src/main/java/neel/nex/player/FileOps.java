@@ -231,7 +231,7 @@ final class FileOps {
     static String[] credsFor(Activity a, String uri, String user, String pass) {
         if (user != null && !user.isEmpty()) return new String[]{user, pass == null ? "" : pass};
         try {
-            String[] saved = new Prefs(a).credsFor(SmbClient.hostOf(uri));
+            String[] saved = new Prefs(a).autoCredsFor(SmbClient.hostOf(uri));
             if (saved != null) return saved;
         } catch (Exception ignored) {}
         return null;
@@ -244,7 +244,7 @@ final class FileOps {
         List<String[]> out = new ArrayList<>();
         if (user != null && !user.isEmpty()) out.add(new String[]{user, pass == null ? "" : pass});
         try {
-            String[] saved = new Prefs(a).credsFor(SmbClient.hostOf(item.uri));
+            String[] saved = new Prefs(a).autoCredsFor(SmbClient.hostOf(item.uri));
             if (saved != null && (out.isEmpty() || !saved[0].equals(out.get(0)[0])
                     || !saved[1].equals(out.get(0)[1]))) {
                 out.add(saved);
@@ -455,13 +455,16 @@ final class FileOps {
                     answered[0] = true;
                     String u = etUser.getText().toString().trim();
                     String p = etPass.getText().toString(); // never trim a password
-                    if (!u.isEmpty()) {
-                        try { new Prefs(a).saveServer(host, "", u, p); } catch (Exception ignored) {}
-                    }
+                    // User answered: clear any forget marker. No
+                    // pre-verification save — a listing proves and
+                    // saves a login, this dialog only resumes the op.
+                    DataWipe.clearForgotten(host);
+                    if (!u.isEmpty()) SecUtil.recordHomeIdentity(a);
                     l.onSignIn(u, p);
                 })
                 .setNeutralButton(R.string.signin_guest, (d, w) -> {
                     answered[0] = true;
+                    DataWipe.clearForgotten(host);
                     l.onSignIn("", "");
                 })
                 .setNegativeButton(android.R.string.cancel, (d, w) -> {

@@ -321,8 +321,15 @@ abstract class PlayerReturnChunk extends PlayerPanelChunk {
         if (media == null || subtitles == null) return;
         for (String sub : subtitles) {
             if (sub == null || sub.isEmpty()) continue;
+            // Same name->IP swap as the video (cache only here;
+            // the main URI resolve already warmed it). An
+            // unresolved name-host slave is skipped, not handed
+            // to libVLC raw.
+            String vlcSub = SmbHostResolver.playableForVlc(sub);
+            if (vlcSub == null) continue;
             try {
-                media.addSlave(new IMedia.Slave(IMedia.Slave.Type.Subtitle, 2, sub));
+                media.addSlave(new IMedia.Slave(IMedia.Slave.Type.Subtitle, 2,
+                        SmbClient.stripCredentials(vlcSub)));
             } catch (Exception e) { NexLog.survived("attach external subtitle", e); }
         }
     }

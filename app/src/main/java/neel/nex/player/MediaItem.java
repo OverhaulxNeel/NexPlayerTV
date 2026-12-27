@@ -75,10 +75,27 @@ public class MediaItem {
 
     /** v1.2: an Android package file. Shown in SMB folders as an
      *  installable file — never a video, never parsed for a
-     *  resolution, never played. */
-    public boolean isApk() {
-        if (isDirectory) return false;
-        return nameLower().endsWith(".apk");
+     *  resolution, never played. The display name alone never
+     *  decides: browse/DLNA titles are server-controlled, so a
+     *  title of "evil.apk" over a video URI (or a video title
+     *  over an .apk URI) is not an APK row. */
+    public boolean isApk() { return isInstallableApk(); }
+
+    /** Installable only when name AND URI path both end .apk and
+     *  the source is SMB (smb://) or a local file path. A DLNA
+     *  item (kindOverride set, http/upnp URI) never installs,
+     *  whatever its title says; query/fragment never count. */
+    public boolean isInstallableApk() {
+        if (isDirectory || kindOverride != null) return false;
+        if (!nameLower().endsWith(".apk")) return false;
+        if (uri == null) return false;
+        int cut = uri.length();
+        int q = uri.indexOf('?'); if (q >= 0) cut = Math.min(cut, q);
+        int h = uri.indexOf('#'); if (h >= 0) cut = Math.min(cut, h);
+        String path = uri.substring(0, cut).toLowerCase(Locale.US);
+        if (!path.endsWith(".apk")) return false;
+        return isSmb ? path.startsWith("smb://")
+                : path.startsWith("/");
     }
 
     /** v1.2: human file size for APK rows ("48.2 MB", "312 KB"). */

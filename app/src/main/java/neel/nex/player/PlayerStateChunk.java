@@ -187,6 +187,12 @@ abstract class PlayerStateChunk extends AppCompatActivity {
      *  restart playback while the user is away. */
     protected boolean backgrounded = false;
     protected String playUri;
+    /** Name-host SMB URI a background resolve was already started
+     *  for, so startPlayback re-entry after the resolve (and the
+     *  SMB-mode error retry) never spawns a second lookup. The
+     *  name stays in playUri/historyKey; only the Media URI is
+     *  swapped for the resolved IP. */
+    protected String nameResolveAttemptedFor;
     protected String title;
     protected HistoryStore history;
     protected Prefs prefs;

@@ -317,6 +317,8 @@ public class HomeActivity extends AppCompatActivity {
             i.putExtra(BrowserActivity.EXTRA_MODE, BrowserActivity.MODE_SMB);
             String[] creds = prefs.credsFor(SmbClient.hostOf(uri));
             if (creds != null) {
+                // Explicit favourite tap = user connect.
+                SecUtil.recordHomeIdentity(this);
                 i.putExtra(BrowserActivity.EXTRA_SMB_USER, creds[0]);
                 i.putExtra(BrowserActivity.EXTRA_SMB_PASS, creds[1]);
             }

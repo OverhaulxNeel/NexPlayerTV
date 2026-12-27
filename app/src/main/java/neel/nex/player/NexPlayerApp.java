@@ -78,7 +78,7 @@ public class NexPlayerApp extends Application {
                 long ms = android.os.SystemClock.elapsedRealtime() - t0;
                 NexLog.note("font-db prewarm " + ms + "ms"
                         + (ms > 500 ? " (>500ms threshold)" : ""));
-                if (ok) writeFontStamp(app);
+                if (ok && fontCachePresent(app)) writeFontStamp(app);
             } catch (Throwable ignored) {
                 // Startup must never depend on prewarm.
             } finally {
@@ -121,7 +121,7 @@ public class NexPlayerApp extends Application {
             android.content.Context app) {
         try {
             java.io.File f = fontStampFile(app);
-            if (!f.isFile()) return false;
+            if (!f.isFile() || "unknown".equals(appVersion(app))) return false;
             byte[] b = new byte[(int) Math.min(f.length(), 128)];
             try (java.io.FileInputStream in =
                          new java.io.FileInputStream(f)) {
@@ -136,6 +136,7 @@ public class NexPlayerApp extends Application {
     }
 
     private static void writeFontStamp(android.content.Context app) {
+        if ("unknown".equals(appVersion(app))) return;
         try (java.io.FileOutputStream out =
                      new java.io.FileOutputStream(fontStampFile(app))) {
             out.write(appVersion(app).getBytes(

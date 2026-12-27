@@ -7,6 +7,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -107,7 +108,10 @@ final class PlaybackLauncher {
             activity.sharesHost = SmbClient.hostOf(item.uri);
             String[] saved = new Prefs(activity).credsFor(activity.sharesHost);
             boolean haveSaved = saved != null;
-            if (haveSaved) { activity.smbUser = saved[0]; activity.smbPass = saved[1]; }
+            if (haveSaved) {
+                SecUtil.recordHomeIdentity(activity);
+                activity.smbUser = saved[0]; activity.smbPass = saved[1];
+            }
             if (!haveSaved) {
                 // v8 guest-first (like VLC): no saved login does NOT mean
                 // "ask immediately". Try GUEST in the background first —
@@ -140,7 +144,17 @@ final class PlaybackLauncher {
             activity.startActivity(i);
             return;
         }
-        if (item.isApk()) {
+        if (item.isApk() || item.nameLower().endsWith(".apk")) {
+            // Fail closed: an .apk-looking title whose URI is not
+            // an SMB/local .apk path (DLNA/http spoof) is refused
+            // here, never downloaded or handed to the installer.
+            if (!item.isInstallableApk()) {
+                NexLog.note("apk install refused: not an SMB/local .apk path");
+                Toast.makeText(activity,
+                        "This file can't be installed from here",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
             // v1.2: an .apk row is NEVER played — it opens the
             // install flow (confirm dialog -> download -> system
             // installer).
@@ -160,7 +174,7 @@ final class PlaybackLauncher {
                 // is none on file at all, ASK to sign in BEFORE any
                 // download is attempted — never fail with a generic toast.
                 if (activity.smbUser == null || activity.smbUser.isEmpty()) {
-                    String[] saved = new Prefs(activity).credsFor(SmbClient.hostOf(item.uri));
+                    String[] saved = new Prefs(activity).autoCredsFor(SmbClient.hostOf(item.uri));
                     if (saved != null) {
                         activity.smbUser = saved[0];
                         activity.smbPass = saved[1];

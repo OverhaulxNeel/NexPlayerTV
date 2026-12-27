@@ -155,6 +155,37 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
             showErrorDialog(getString(R.string.player_error_no_video));
             return false;
         }
+        // Name-host SMB (cold cache: Continue / next episode /
+        // history without a browse first): libVLC cannot resolve
+        // computer names, so resolve in the background BEFORE the
+        // engine/Media rebuild below, then re-enter. Warm cache
+        // (browse-then-play) and IP hosts skip this entirely.
+        if (SmbHostResolver.needsNameResolution(playUri)
+                && !playUri.equals(nameResolveAttemptedFor)) {
+            nameResolveAttemptedFor = playUri;
+            final String askedUri = playUri;
+            final boolean retryForceV1 = forceV1;
+            final boolean retryDefer = deferIfBackgrounded;
+            Thread resolve = new Thread(() -> {
+                // No browse may have run in this process yet, so
+                // no SmbClient has installed the lookup; building
+                // one here (background) installs it synchronously.
+                if (SmbHostResolver.lookup == null) {
+                    try { new SmbClient(getApplicationContext()); }
+                    catch (Throwable ignored) { /* refused below */ }
+                }
+                SmbHostResolver.ensureForVlc(askedUri);
+                handler.post(() -> {
+                    if (!askedUri.equals(playUri)
+                            || isFinishing() || isDestroyed()) return;
+                    if (backgrounded) { pendingStart = true; return; }
+                    startPlayback(retryForceV1, retryDefer);
+                });
+            }, "nex-name-resolve");
+            resolve.setDaemon(true);
+            resolve.start();
+            return false;
+        }
         cancelSeekPreview(true);
         handler.removeCallbacks(coalescedSeek);
         pendingSeekTarget = -1;
@@ -455,11 +486,23 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
             }
         });
 
-        // v9: credentials travel IN the URI now (VLC's method — URL
-        // userinfo, RFC 3986 percent-encoded by SmbClient.playUri),
-        // PLUS the --smb-user/--smb-pwd options. Do NOT strip the
-        // userinfo here any more.
-        Uri mediaUri = toUri(playUri);
+        // Name host -> its cached private IP; an unresolved /
+        // public / invalid-octet host refuses visibly instead of
+        // handing libVLC a name it cannot resolve. playUri and
+        // historyKey keep the name identity — only this Media
+        // URI is swapped. Bare URI (userinfo stripped) plus
+        // per-media :smb-user/:smb-pwd options below, the same
+        // shape browse/parse use; the engine-wide --smb-user /
+        // --smb-pwd options stay as they were.
+        String vlcUri = SmbHostResolver.playableForVlc(playUri);
+        if (vlcUri == null) {
+            forceHidePortraitCover();
+            showErrorDialog(getString(R.string.player_error_playback));
+            return false;
+        }
+        boolean smbUri = vlcUri.regionMatches(true, 0, "smb://", 0, 6);
+        Uri mediaUri = toUri(smbUri
+                ? SmbClient.stripCredentials(vlcUri) : vlcUri);
         Media media;
         try {
             media = createMedia(mediaUri);
@@ -471,6 +514,11 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
             forceHidePortraitCover();
             showErrorDialog(getString(R.string.player_error_playback));
             return false;
+        }
+        if (smbUri) {
+            for (String opt : SmbClient.smbCredentialOptions(smbUser, smbPass)) {
+                media.addOption(opt);
+            }
         }
         // v1.0 FINAL — per-media hardware decoding, exactly like VLC's
         // VLCOptions.setMediaOptions(): Full/Decoding ->
