@@ -244,7 +244,7 @@ public class FileCopier  extends FileCopierBatchChunk {
             if (uri != null && uri.startsWith("smb://")) {
                 String u = user, p = pass;
                 if (u == null || u.isEmpty()) {
-                    String[] saved = new Prefs(ctx).credsFor(SmbClient.hostOf(uri));
+                    String[] saved = new Prefs(ctx).autoCredsFor(SmbClient.hostOf(uri));
                     if (saved != null) { u = saved[0]; p = saved[1]; }
                     else { u = ""; p = ""; }
                 }

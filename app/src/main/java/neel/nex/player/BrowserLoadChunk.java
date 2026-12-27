@@ -49,12 +49,27 @@ abstract class BrowserLoadChunk extends BrowserPickChunk {
             loadShares(sharesHost);
             return;
         }
+        // Forgotten and unanswered: prompt before ANY listing or
+        // guest probe (direct folder/favourite/history opens too,
+        // not just the shares list). Dismissal sets credPromptShown,
+        // so it never loops; the marker itself stays until the
+        // user answers Connect/Guest/manual.
+        if (mode == MODE_SMB && (smbUser == null || smbUser.isEmpty())
+                && !credPromptShown
+                && DataWipe.wasForgotten(SmbClient.hostOf(currentUri))) {
+            credPromptShown = true;
+            guestFirstAttempt = false;
+            loading = false;
+            askCredentialsForServer(SmbClient.hostOf(currentUri));
+            return;
+        }
         loading = true;
         final int gen = ++listingGen;
         final int fMode = mode;
         final String fUri = currentUri, fUser = smbUser, fPass = smbPass;
         final boolean fPick = pickMode, fPickRoot = pickRoot;
         final boolean fPickUsb = pickUsbList, fShares = showingShares;
+        final long fCredGen = DataWipe.generation();
         final String fListingKey = fMode + "|" + fUri + "|" + fPick
                 + "|" + fPickRoot + "|" + fPickUsb + "|" + fShares;
         if (pickMode && adapter != null) {
@@ -89,7 +104,28 @@ abstract class BrowserLoadChunk extends BrowserPickChunk {
                         // returningFromPlayerUri in maybeShowUpNext()
                         // while a newer listing (or playback) owns it.
                         if (gen != listingGen) return;
+                        // Forgotten while listing (another screen):
+                        // a stale success must not show, autoplay or
+                        // re-save the forgotten login.
+                        if (fMode == MODE_SMB && DataWipe.hostPurgedAfter(
+                                SmbClient.hostOf(fUri), fCredGen)) return;
                         loading = false;
+                        // Proven login: a successful SMB folder
+                        // listing is where a typed login is saved
+                        // (never pre-verification, never guest).
+                        if (fMode == MODE_SMB && fUser != null
+                                && !fUser.isEmpty()
+                                && (fErr == null || fErr.isEmpty())) {
+                            String host = SmbClient.hostOf(fUri);
+                            String[] have = new Prefs(
+                                    BrowserLoadChunk.this).credsFor(host);
+                            if (have == null || !fUser.equals(have[0])
+                                    || !(fPass == null ? "" : fPass)
+                                            .equals(have[1])) {
+                                new Prefs(BrowserLoadChunk.this)
+                                        .saveServer(host, "", fUser, fPass);
+                            }
+                        }
                         // v3.0-tv: All Videos shows the live
                         // search filter, not the raw scan — the full
                         // list is kept for re-filtering on keystroke

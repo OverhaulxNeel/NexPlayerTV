@@ -1,5 +1,26 @@
 # NexPlayerTV Changelog
 
+## 7.0.4 — 28 Dec 2026 (versionCode 71)
+
+- Stale discovered SMB servers no longer live forever: a completed
+  network scan drops discovered servers it no longer finds (saved
+  servers always stay), and long-pressing an unsaved discovered
+  server now offers Remove. [fixed]
+
+### Contributors
+- [Chitrarthrai](https://github.com/chitrarthrai) — VAPT security audit and hardening: security review, encrypted saved logins, traversal and credential-leak fixes, minified release hardening. [kept]
+
+## 7.0.3 — 28 Dec 2026 (versionCode 70)
+
+- DLNA entry titled like an .apk can no longer reach the install flow (title + URI-path refusal, launcher source gate). [fixed]
+- Server added by computer name resolves to its private IP before playback (cold-cache background resolve; name stays the saved identity). [fixed]
+- Home-network identity recorded on user connect only; automatic resume refresh does not re-send a saved login on a proven different network (unknown identity never locks out). [fixed]
+- Stale guest-first flag cleared for credentialed listings; prewarm stamp refuses unknown version. [fixed]
+- Smart signing and Forget paths verified already correct; no change. [kept]
+
+### Contributors
+- [Chitrarthrai](https://github.com/chitrarthrai) — VAPT security audit and hardening: security review, encrypted saved logins, traversal and credential-leak fixes, minified release hardening. [kept]
+
 ## 7.0.2 — 27 Dec 2026 (versionCode 69)
 
 - First play after an update no longer stalls 10-12 s rebuilding the font cache: prewarm is version-stamped and re-runs once per app version instead of trusting a stale cache's presence. [fixed]

@@ -95,7 +95,10 @@ abstract class BrowserPickChunk extends BrowserActionsChunk {
             sharesHost = SmbClient.hostOf(item.uri);
             String[] saved = new Prefs(this).credsFor(sharesHost);
             boolean haveSaved = saved != null;
-            if (haveSaved) { smbUser = saved[0]; smbPass = saved[1]; }
+            if (haveSaved) {
+                SecUtil.recordHomeIdentity(this);
+                smbUser = saved[0]; smbPass = saved[1]; guestFirstAttempt = false;
+            }
             if (!haveSaved) {
                 credPromptShown = false;
                 guestFirstAttempt = true;

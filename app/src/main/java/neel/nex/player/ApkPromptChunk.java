@@ -89,6 +89,15 @@ abstract class ApkPromptChunk extends ApkDiagChunk {
                                      final String user, final String pass,
                                      final SmbClient smb) {
         if (activity == null || activity.isFinishing() || item == null) return;
+        // Fail closed at the installer door too: only an SMB/local
+        // .apk path may enter, never a DLNA/http title spoof.
+        if (!item.isInstallableApk()) {
+            NexLog.note("apk install refused at prompt: not an SMB/local .apk path");
+            Toast.makeText(activity,
+                    "This file can't be installed from here",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
         // v1.5: fresh diagnostics for this attempt.
         diagLines.setLength(0);
         diagStep = "";

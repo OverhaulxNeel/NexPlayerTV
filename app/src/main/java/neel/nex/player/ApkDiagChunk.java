@@ -173,7 +173,9 @@ abstract class ApkDiagChunk {
      *  an smb:// URI. Local APKs need no server, no login and no
      *  JCIFS: the file is read straight off the disk. */
     protected static boolean isLocalFile(MediaItem item) {
-        return item != null && item.uri != null && !item.uri.startsWith("smb://");
+        // A real local path only — an http/upnp URI is not "local"
+        // just because it is not smb://.
+        return item != null && item.uri != null && item.uri.startsWith("/");
     }
 
     /** v1.5: one diagnostics line. Never call with a password. */
@@ -464,7 +466,7 @@ abstract class ApkDiagChunk {
         }
         try {
             String host = SmbClient.hostOf(uri);
-            String[] saved = new Prefs(activity).credsFor(host);
+            String[] saved = new Prefs(activity).autoCredsFor(host);
             if (saved != null) return new Creds(saved[0], saved[1], "saved in Prefs");
         } catch (Exception ignored) {}
         return null;

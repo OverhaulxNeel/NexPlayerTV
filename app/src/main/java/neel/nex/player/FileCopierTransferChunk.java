@@ -67,17 +67,33 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
             java.util.concurrent.atomic.AtomicBoolean cancelled,
             java.util.concurrent.atomic.AtomicLong sharedCopied, long totalBytes,
             CopySheet progress, long size) {
+        // Decision captured ONCE per transfer, at creation, from
+        // the persisted mode: the parallel attempt, its probe and
+        // worker connections, and any sequential fallback all use
+        // this same mode. A Settings change mid-transfer applies
+        // to the next transfer only, never half of this one.
+        final String signingMode = copySigningMode(activity);
+        if (src.isSmb || destIsSmb) {
+            // Judge signing by this log line, not by speed.
+            // Mode + both decisions only — no host, user or secret.
+            Log.i("NexPlayer", "copy signing mode=" + signingMode
+                    + " browseSigning=" + SmbSigning.jcifsSigned(signingMode)
+                    + " copySigning=" + SmbSigning.copySigned(signingMode));
+        }
         if (size >= PARALLEL_MIN_SIZE && (src.isSmb || destIsSmb)) {
             String r = tryParallelTransfer(activity, src, srcCreds, destFileUri, destIsSmb,
-                    destCreds, smb, cancelled, sharedCopied, totalBytes, progress, size);
+                    destCreds, smb, cancelled, sharedCopied, totalBytes, progress, size,
+                    signingMode);
             if (r == null) return null;
             if (!PARALLEL_FALLBACK.equals(r)) return r;
             // Setup failed before any byte was written — fall
-            // through to the sequential copy, which fails honestly
-            // if the problem is real.
+            // through to the sequential copy under the SAME
+            // captured mode, which fails honestly if the problem
+            // is real.
         }
         return sequentialTransfer(activity, src, srcCreds, destFileUri, destIsSmb,
-                destCreds, smb, cancelled, sharedCopied, totalBytes, progress);
+                destCreds, smb, cancelled, sharedCopied, totalBytes, progress,
+                signingMode);
     }
 
     /** The original sequential copy (one request at a time), kept
@@ -87,7 +103,7 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
             String destFileUri, boolean destIsSmb, Creds destCreds, SmbClient smb,
             java.util.concurrent.atomic.AtomicBoolean cancelled,
             java.util.concurrent.atomic.AtomicLong sharedCopied, long totalBytes,
-            CopySheet progress) {
+            CopySheet progress, final String signingMode) {
         InputStream in = null;
         OutputStream out = null;
         // v3.5-phone: SMBJ connections for the sequential path
@@ -101,7 +117,6 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
         jcifs.CIFSContext copyCtx = null;
         java.util.concurrent.atomic.AtomicLong lastReportAt =
                 new java.util.concurrent.atomic.AtomicLong(0);
-        final String signingMode = copySigningMode(activity);
         try {
             // v3.5-phone: try the SMBJ engine first — one
             // connection per SMB side, streams over it. Any
@@ -187,8 +202,8 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
             final Creds destCreds, final SmbClient smb,
             final java.util.concurrent.atomic.AtomicBoolean cancelled,
             final java.util.concurrent.atomic.AtomicLong sharedCopied, final long totalBytes,
-            final CopySheet progress, final long size) {
-        final String signingMode = copySigningMode(activity);
+            final CopySheet progress, final long size,
+            final String signingMode) {
         // The source must still exist RIGHT NOW: SmbRandomAccessFile
         // opens "r" with O_CREAT, which would create an empty file
         // at the source path if it had just been deleted. A missing

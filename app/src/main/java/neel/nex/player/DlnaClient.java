@@ -51,12 +51,16 @@ final class DlnaClient {
 
     // ---- pure rules (JVM-tested, from phone LanMedia) ----
 
-    /** Kind of a UPnP entry: a directory is a folder; else the
-     *  title's extension, then the URI path's, decides (images are
+    /** Kind of a UPnP entry: a directory is a folder; an .apk in
+     *  the server-controlled title OR the URI path is "other"
+     *  (dropped at listing — DLNA never feeds the install flow,
+     *  whatever the other half claims); else the title's
+     *  extension, then the URI path's, decides (images are
      *  "other"); with none, an Artist or Album meta means audio,
      *  anything else is video (the player plays audio-only too). */
     static String kindOf(boolean isDirectory, String title, String uri, String artist, String album) {
         if (isDirectory) return "folder";
+        if ("apk".equals(ext(title)) || "apk".equals(ext(path(uri)))) return "other";
         String k = kindByExt(ext(title));
         if (k == null) k = kindByExt(ext(path(uri)));
         if (k != null) return k;
@@ -74,6 +78,13 @@ final class DlnaClient {
 
     private static String ext(String s) {
         if (s == null) return null;
+        // Bidi/format controls and trailing dots/spaces must not
+        // hide a real extension ("evil.apk\u202E", "evil.apk.").
+        s = s.replaceAll("[\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]", "")
+                .trim();
+        while (s.endsWith(".") || s.endsWith(" ")) {
+            s = s.substring(0, s.length() - 1).trim();
+        }
         int slash = s.lastIndexOf('/');
         String last = slash >= 0 ? s.substring(slash + 1) : s;
         int dot = last.lastIndexOf('.');

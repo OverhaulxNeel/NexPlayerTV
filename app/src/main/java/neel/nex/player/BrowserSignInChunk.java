@@ -57,15 +57,16 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
                                                     boolean remember) {
                         // Answered: the forget marker never asks again.
                         DataWipe.clearForgotten(host);
+                        SecUtil.recordHomeIdentity(BrowserSignInChunk.this);
                         smbUser = user;
                         smbPass = pass; // never trimmed (helper)
                         credGen = DataWipe.generation();
                         SessionLogins.setRemember(host, remember);
-                        // v12: remember the login NOW (see SmbSetupActivity).
-                        if (!smbUser.isEmpty()) {
-                            new Prefs(BrowserSignInChunk.this)
-                                    .saveServer(host, "", smbUser, smbPass);
-                        }
+                        // No save here: a typed login is persisted
+                        // only once a listing proves it (loadShares /
+                        // BrowserLoad success). Saving pre-verification
+                        // resurrected a "Saved login" marker for an
+                        // unproven (or empty-password) login.
                         openAfterSignIn(host);
                     }
                     @Override public void onGuest() {
@@ -184,8 +185,10 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
             askCredentialsForServer(host);
             return;
         }
+        if (smbUser != null && !smbUser.isEmpty()) guestFirstAttempt = false;
         loading = true;
         final int gen = ++listingGen;
+        final long fCredGen = DataWipe.generation();
         final String fUser = smbUser, fPass = smbPass;
         if (btnSignIn != null) btnSignIn.setVisibility(View.GONE);
         new Thread(new Runnable() {
@@ -216,6 +219,9 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
                         if (isFinishing() || isDestroyed()) return;
                         // A newer listing started meanwhile — stale.
                         if (gen != listingGen) return;
+                        // Forgotten while listing (another screen):
+                        // never show or re-save the forgotten login.
+                        if (DataWipe.hostPurgedAfter(host, fCredGen)) return;
                         loading = false;
                         adapter.setItems(items);
                         playback.updateLastPlayedChip(); // shares are folders — hides the chip
@@ -228,7 +234,10 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
                             // (Guest success saves nothing — saveServer
                             // skips empty usernames.)
                             guestFirstAttempt = false;
-                            new Prefs(BrowserSignInChunk.this).saveServer(host, "", smbUser, smbPass);
+                            if (!fUser.isEmpty()) {
+                                new Prefs(BrowserSignInChunk.this)
+                                        .saveServer(host, "", fUser, fPass);
+                            }
                         }
                         if (items.isEmpty() && fErr != null && !fErr.isEmpty()) {
                             // v13: SHORT error on screen; the full

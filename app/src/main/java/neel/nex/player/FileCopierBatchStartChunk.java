@@ -62,7 +62,7 @@ abstract class FileCopierBatchStartChunk extends FileCopierTransferChunk {
         }
         try {
             String host = SmbClient.hostOf(uri);
-            String[] saved = new Prefs(activity).credsFor(host);
+            String[] saved = new Prefs(activity).autoCredsFor(host);
             if (saved != null) return new Creds(saved[0], saved[1]);
         } catch (Exception ignored) {}
         return null;

@@ -210,7 +210,10 @@ final class DataWipe {
         String h = normalizeHost(rawHost);
         if (h.isEmpty()) return;
         LOGIN_SAVED_AT.put(h, System.nanoTime());
-        clearForgotten(h);
+        // Deliberately no clearForgotten here: a save can come
+        // from a stale/auto listing callback, which must never
+        // answer a forget. Only the user's Connect/Guest/manual
+        // answer clears the marker (clearForgotten call sites).
     }
 
     /** The user answered the post-forget sign-in (Connect,
@@ -347,8 +350,7 @@ final class DataWipe {
         if (forgot == null || FORGET_RESOLVED_AT.contains(forgot)) {
             return false;
         }
-        Long saved = LOGIN_SAVED_AT.get(h);
-        return saved == null || saved <= forgot;
+        return true;
     }
 
     /** TOTAL WIPE for one SMB host. See the class doc for the full

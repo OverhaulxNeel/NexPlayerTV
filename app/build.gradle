@@ -166,8 +166,8 @@ android {
         }
         tv {
             dimension "device"
-            versionCode 69
-            versionName '7.0.2'
+            versionCode 71
+            versionName '7.0.4'
         }
     }
 }
