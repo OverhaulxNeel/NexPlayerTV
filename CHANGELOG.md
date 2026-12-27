@@ -4,6 +4,9 @@
 
 - First play after an update no longer stalls 10-12 s rebuilding the font cache: prewarm is version-stamped and re-runs once per app version instead of trusting a stale cache's presence. [fixed]
 
+### Contributors
+- [Chitrarthrai](https://github.com/chitrarthrai) — VAPT security audit and hardening: security review, encrypted saved logins, traversal and credential-leak fixes, minified release hardening. [kept]
+
 ## 7.0.1 — 27 Dec 2026 (versionCode 68)
 
 - Smart-sign uploads no longer fluctuate: copies now hold wake + Wi-Fi low-latency locks like the phone build (copy engine was already identical). [fixed]

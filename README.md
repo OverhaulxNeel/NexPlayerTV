@@ -157,7 +157,7 @@ carries text — and `restore-assets.sh` decodes them back.
 
 - **[Chitrarthrai](https://github.com/chitrarthrai)** — collaborator since
   Dec 2026. He implemented VideoIndex, SecretStore, NexLog, the three new
-  settings, the security review (`docs/SECURITY_REVIEW_3.4.md`) and its
+  settings, the VAPT security audit and hardening, the security review (`docs/SECURITY_REVIEW_3.4.md`) and its
   fixes (copy path-traversal checks, no plain-text SMB passwords, hashed
   password fingerprint, `vlc.log` cleanup, private APK staging, no symlink
   following), and the JSON saved-server store + migration. On top of his
