@@ -127,6 +127,18 @@ public class PlayerActivity extends PlayerLifecycleChunk {
             setTheme(R.style.Theme_NexPlayer_Player_Dimm);
         }
         super.onCreate(savedInstanceState);
+        // Jump-cut entry (phone 7.0.0): zero-duration transition
+        // replaces both sides' window animations; rotation
+        // animation jump-cut so no crossfade snapshot slice.
+        // TV is landscape both ways — this only removes churn.
+        try { overridePendingTransition(0, 0); }
+        catch (Exception ignored) {}
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.rotationAnimation =
+                    WindowManager.LayoutParams.ROTATION_ANIMATION_JUMPCUT;
+            getWindow().setAttributes(lp);
+        } catch (Exception ignored) {}
         prefs = new Prefs(this);
         // v8: orientation comes from Settings (landscape default,
         // automatic, portrait) — see applyOrientation(). The manifest
@@ -441,7 +453,7 @@ public class PlayerActivity extends PlayerLifecycleChunk {
         setPlayIcon(true);
         showControls();
         if (playbackStarted) {
-            startPlayback(forceSmb1, true);
+            startPlaybackGuarded(true);
         } else {
             // Still waiting for landscape — the deferred start will
             // pick up the new item.

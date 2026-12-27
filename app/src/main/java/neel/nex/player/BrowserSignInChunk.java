@@ -44,182 +44,38 @@ import java.util.Set;
  */
 /** Chunk of BrowserActivity — SMB sign-in, share listing, listing errors. Behaviour-identical split. */
 abstract class BrowserSignInChunk extends BrowserLoadChunk {
-    /** v2.5.4: share-name dialog — shown when a server answered but
-     *  listed no shares and no share name is saved for it. The name
-     *  the user types is saved (Prefs.setShareName) and the listing
-     *  retries with it, so it is typed once, never guessed. Cancel
-     *  leaves the error on screen; it never loops by itself. */
-    protected void askShareNameForServer(final String host) {
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(48, 24, 48, 24);
-        final EditText etShare = new EditText(this);
-        etShare.setHint("Share name (e.g. Movies)");
-        etShare.setSingleLine(true);
-        etShare.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        String savedShare = new Prefs(this).shareFor(host);
-        if (savedShare != null && !savedShare.isEmpty()) etShare.setText(savedShare);
-        TextView hint = new TextView(this);
-        hint.setText("This server does not list its shares. Type the share name to open it directly — it will be remembered for this server.");
-        hint.setTextSize(13);
-        layout.addView(etShare);
-        layout.addView(hint);
-        final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Open a share on " + host)
-                .setView(layout)
-                .setPositiveButton("Open", new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int which) {
-                        String share = etShare.getText().toString().trim();
-                        if (share.isEmpty()) return;
-                        new Prefs(BrowserSignInChunk.this).setShareName(host, share);
-                        loadShares(host);
-                    }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-        etShare.setOnEditorActionListener(new TextView.OnEditorActionListener() {
-            @Override public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
-                if (actionId == EditorInfo.IME_ACTION_DONE
-                        || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
-                            && event.getAction() == KeyEvent.ACTION_DOWN)) {
-                    android.widget.Button positive =
-                            dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-                    if (positive != null) positive.performClick();
-                    return true;
-                }
-                return false;
-            }
-        });
-        android.view.Window win = dialog.getWindow();
-        if (win != null) {
-            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN);
-            WindowManager.LayoutParams lp = win.getAttributes();
-            lp.gravity = Gravity.TOP;
-            lp.y = (int) (24 * getResources().getDisplayMetrics().density);
-            win.setAttributes(lp);
-        }
-    }
-
-    /** Ask for a server's username/password, then list its shares with them. */
+    /** Ask for a server's username/password (one shared designed
+     *  sign-in dialog, DialogInputs — D-pad sized/focusable on TV),
+     *  then open its shares/folder with them. No share-name popup:
+     *  login alone, VLC lists the root; a known share name still
+     *  opens directly from the manual form. */
     protected void askCredentialsForServer(final String host) {
         sharesHost = host;
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(48, 24, 48, 24);
-        final EditText etUser = new EditText(this);
-        etUser.setHint("Username");
-        // v1-tv4 (TV keyboard, photo 8334): Enter must act as NEXT, not
-        // a newline. The fields were multi-line by default, so the TV
-        // on-screen keyboard's return key inserted a new line instead
-        // of moving on. Username Enter -> Password field.
-        etUser.setSingleLine(true);
-        etUser.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        final EditText etPass = new EditText(this);
-        etPass.setHint("Password");
-        etPass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        // Password Enter -> Connect (via the editor-action listener
-        // below, which clicks the dialog's positive button).
-        etPass.setSingleLine(true);
-        etPass.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        // v2.3-tv focus audit: on TV the fields get the same rounded
-        // field_bg (18dp box + 3dp blue ring on focus) as the SMB
-        // setup form — the default underline was invisible from the
-        // couch. The phone flavour keeps the default (field_bg does
-        // not exist there, so the resolve falls back to 0 = unchanged).
-        int fieldBg = resolveTvDrawable("field_bg", 0);
-        if (fieldBg != 0) {
-            etUser.setBackgroundResource(fieldBg);
-            etPass.setBackgroundResource(fieldBg);
-            int fp = (int) (16 * getResources().getDisplayMetrics().density);
-            etUser.setPadding(fp, 0, fp, 0);
-            etPass.setPadding(fp, 0, fp, 0);
-        }
-        // v9: "Show password" toggle + hint — the router password
-        // contains : % ) characters that are easy to mistype blind, and
-        // a single wrong character is an "Access denied" with no other
-        // clue. The password is still read untrimmed (see below).
-        final CheckBox cbShow = new CheckBox(this);
-        cbShow.setText("Show password");
-        cbShow.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                int sel = etPass.getSelectionEnd();
-                etPass.setInputType(InputType.TYPE_CLASS_TEXT | (isChecked
-                        ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                        : InputType.TYPE_TEXT_VARIATION_PASSWORD));
-                etPass.setSelection(Math.max(0, Math.min(sel, etPass.getText().length())));
-            }
-        });
-        TextView hint = new TextView(this);
-        // v1-tv4: generic wording — the old hint named "your router's
-        // USB Sharing panel", which is specific to the author's router and
-        // means nothing for any other server.
-        hint.setText("Type it exactly — passwords are case-sensitive.");
-        hint.setTextSize(13);
-        // 6.0.0 port (phone 5.3): unticked = this session only.
-        final CheckBox cbRemember = new CheckBox(this);
-        cbRemember.setText(R.string.smb_remember_password);
-        cbRemember.setChecked(!SessionLogins.sessionOnly(host));
-        cbRemember.setFocusable(true);
-        layout.addView(etUser);
-        layout.addView(etPass);
-        layout.addView(cbShow);
-        layout.addView(cbRemember);
-        layout.addView(hint);
-        // v1-tv4: generic wording — "(your router has a fixed one)"
-        // is specific to the author's router; other servers have no fixed
-        // router username, so the dialog must not say that.
-        final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Sign in to " + host)
-                .setMessage("This server needs a username and password.")
-                .setView(layout)
-                .setPositiveButton("Connect", new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int which) {
-                        smbUser = etUser.getText().toString().trim();
-                        smbPass = etPass.getText().toString(); // never trim a password
-                        SessionLogins.setRemember(host, cbRemember.isChecked());
+        DialogInputs.signInDialog(this, host, null, false,
+                new DialogInputs.SignInCallback() {
+                    @Override public void onConnect(String user, String pass,
+                                                    boolean remember) {
+                        // Answered: the forget marker never asks again.
+                        DataWipe.clearForgotten(host);
+                        smbUser = user;
+                        smbPass = pass; // never trimmed (helper)
+                        credGen = DataWipe.generation();
+                        SessionLogins.setRemember(host, remember);
                         // v12: remember the login NOW (see SmbSetupActivity).
                         if (!smbUser.isEmpty()) {
-                            new Prefs(BrowserSignInChunk.this).saveServer(host, "", smbUser, smbPass);
+                            new Prefs(BrowserSignInChunk.this)
+                                    .saveServer(host, "", smbUser, smbPass);
                         }
                         openAfterSignIn(host);
                     }
-                })
-                .setNegativeButton("Guest", new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int which) {
+                    @Override public void onGuest() {
+                        DataWipe.clearForgotten(host);
                         smbUser = "";
                         smbPass = "";
+                        credGen = DataWipe.generation();
                         openAfterSignIn(host);
                     }
-                })
-                .show();
-        // v1-tv4: Password Enter -> Connect. The editor-action listener
-        // clicks the dialog's positive button, running exactly the
-        // same code as tapping CONNECT.
-        etPass.setOnEditorActionListener(new TextView.OnEditorActionListener() {
-            @Override public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
-                if (actionId == EditorInfo.IME_ACTION_DONE
-                        || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
-                            && event.getAction() == KeyEvent.ACTION_DOWN)) {
-                    android.widget.Button positive =
-                            dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-                    if (positive != null) positive.performClick();
-                    return true;
-                }
-                return false;
-            }
-        });
-        // v1-tv4: keep the dialog usable with the keyboard open — the
-        // on-screen keyboard used to COVER the GUEST/CONNECT buttons
-        // (photo 8328). Anchor the dialog to the top of the screen and
-        // let the window pan, so the buttons stay above the keyboard.
-        android.view.Window win = dialog.getWindow();
-        if (win != null) {
-            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN);
-            WindowManager.LayoutParams lp = win.getAttributes();
-            lp.gravity = Gravity.TOP;
-            lp.y = (int) (24 * getResources().getDisplayMetrics().density);
-            win.setAttributes(lp);
-        }
+                });
     }
 
     /** After sign-in (or Guest): open the server's shares when we are
@@ -311,8 +167,26 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
     }
 
     protected void loadShares(final String host) {
+        // Forgotten this session and not answered yet: ask NOW,
+        // before any listing. Without this the Browser tap fell
+        // into guest-first, the server root listed its shares
+        // as guest (extra page), and only tapping a share hit
+        // STATUS_ACCESS_DENIED and popped the sign-in.
+        // Login/Guest/manual connect clears the marker
+        // (DataWipe.clearForgotten), a saved login in smbUser
+        // skips it, and credPromptShown stops a dismissed
+        // dialog re-popping on resume.
+        if ((smbUser == null || smbUser.isEmpty())
+                && DataWipe.wasForgotten(host) && !credPromptShown) {
+            credPromptShown = true;
+            guestFirstAttempt = false;
+            loading = false;
+            askCredentialsForServer(host);
+            return;
+        }
         loading = true;
-        sharePromptShown = false;
+        final int gen = ++listingGen;
+        final String fUser = smbUser, fPass = smbPass;
         if (btnSignIn != null) btnSignIn.setVisibility(View.GONE);
         new Thread(new Runnable() {
             @Override public void run() {
@@ -322,7 +196,7 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
                 String err;
                 String diag;
                 try {
-                    shares = smb.listShares(BrowserSignInChunk.this, host, smbUser, smbPass);
+                    shares = smb.listShares(BrowserSignInChunk.this, host, fUser, fPass);
                     err = smb.lastError();
                     diag = smb.lastDiagnostics();
                 } catch (Throwable t) {
@@ -339,6 +213,9 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
                 }
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
+                        if (isFinishing() || isDestroyed()) return;
+                        // A newer listing started meanwhile — stale.
+                        if (gen != listingGen) return;
                         loading = false;
                         adapter.setItems(items);
                         playback.updateLastPlayedChip(); // shares are folders — hides the chip
@@ -383,21 +260,39 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
                                     // recording showed the saved login
                                     // vanishing after a failed folder
                                     // open that was not an auth failure).
-                                    new Prefs(BrowserSignInChunk.this).removeServer(host);
+                                    // Credential-only removal (saved
+                                    // login + libVLC keystore), NOT
+                                    // the Forget total wipe — a
+                                    // changed password must not
+                                    // delete history/favourites.
+                                    // Sequenced before the re-prompt
+                                    // so it can never delete the
+                                    // login about to be typed.
+                                    smbUser = "";
+                                    smbPass = "";
+                                    if (adapter != null) adapter.setSmbCreds("", "");
+                                    new Thread(new Runnable() {
+                                        @Override public void run() {
+                                            DataWipe.forgetCredentialsOnly(
+                                                    BrowserSignInChunk.this, host);
+                                            runOnUiThread(new Runnable() {
+                                                @Override public void run() {
+                                                    if (!isFinishing() && !isDestroyed()) {
+                                                        askCredentialsForServer(host);
+                                                    }
+                                                }
+                                            });
+                                        }
+                                    }).start();
+                                    return;
                                 }
                                 askCredentialsForServer(host);
                             }
-                            // v2.5.4: the server answered but listed no
-                            // shares and no share name is saved for it
-                            // (needsCreds is false here — credentials
-                            // WERE tried, so this is not a sign-in
-                            // problem). Offer a share-name field once:
-                            // the name is saved and the listing retries
-                            // with it. Never guessed, never hardcoded.
-                            if (!needsCreds && smb.lastNeedsShareName() && !sharePromptShown) {
-                                sharePromptShown = true;
-                                askShareNameForServer(host);
-                            }
+                            // No share-name popup: login alone, VLC
+                            // handles the root listing. A server that
+                            // enumerates nothing stays on this error
+                            // + Sign in; a known share name still
+                            // opens directly from the manual form.
                         } else {
                             emptyView.setText("Nothing here yet");
                         }

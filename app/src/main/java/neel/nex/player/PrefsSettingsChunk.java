@@ -24,8 +24,12 @@ abstract class PrefsSettingsChunk extends PrefsKeysChunk {
     public String smbSigningMode() {
         return SmbSigning.normalize(safeString(sp, KEY_SMB_SIGNING, SmbSigning.DEFAULT));
     }
-    public void setSmbSigningMode(String v) {
-        sp.edit().putString(KEY_SMB_SIGNING, SmbSigning.normalize(v)).apply();
+    /** Commit, not apply: this is a security choice, so it must
+     *  be on disk before the UI shows it selected — an immediate
+     *  force-stop/power loss must not resurrect Sign Off. */
+    public boolean setSmbSigningMode(String v) {
+        return sp.edit().putString(KEY_SMB_SIGNING,
+                SmbSigning.normalize(v)).commit();
     }
 
     public String theme() { return "dimm".equals(safeString(sp, KEY_THEME, "white")) ? "dimm" : "white"; }

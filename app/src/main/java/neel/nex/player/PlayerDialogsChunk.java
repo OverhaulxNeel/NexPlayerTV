@@ -333,39 +333,63 @@ abstract class PlayerDialogsChunk extends PlayerControlsChunk {
         showCenterChip("Zoom " + Math.round(userZoom * 100) + "%", 0, 1200);
     }
 
-    /** Cycle Fit -> Fill -> 16:9. Scale change ONLY — never touch the
-     *  video surface. Playback is not paused, seeked or restarted, so
-     *  the picture cannot freeze. The current mode is always visible —
-     *  the small label under the aspect icon updates, and a brief
-     *  "Aspect: Fill" chip confirms the tap. */
+    /** Trailing coalesced aspect apply (see cycleAspect).
+     *  TV form: reset zoom, then applyAspectLayout (Fill
+     *  1.25x top-up transform + subtitle counter-scale +
+     *  native mode last), then paused redraw. */
+    private MediaPlayer pendingAspectPlayer = null;
+    private final Runnable pendingAspectApply = new Runnable() {
+        @Override public void run() {
+            if (player == null || player != pendingAspectPlayer
+                    || backgrounded
+                    || isFinishing() || isDestroyed()) return;
+            resetUserZoom();
+            clearReturnFrame();
+            handler.removeCallbacks(hideReturnFrameRunnable);
+            applyAspectLayout();
+            try {
+                if (!player.isPlaying() && !seekPreview
+                        && (backgroundPaused || userPaused
+                                || pausedSeekTarget >= 0)) {
+                    if (pausedSeekTarget < 0) {
+                        long t = returnPositionMs >= 0
+                                ? returnPositionMs : player.getTime();
+                        if (t >= 0) pausedSeekTarget = clampPausedTarget(t);
+                    }
+                    if (pausedSeekTarget >= 0) {
+                        safeSetTime(pausedSeekTarget);
+                        refreshPausedFrame(false);
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+    };
+
+    /** Cycle Fit -> Fill -> 16:9. Label/chip instant; native
+     *  apply coalesced (phone 7.0.0): setVideoScale resizes
+     *  the surface (vout recreate = frozen frame), so rapid
+     *  taps inside 120 ms collapse to ONE trailing apply of
+     *  the final mode, and a resize defers until 1.5 s after
+     *  the last seek (post-seek decoder catch-up wedge).
+     *  Single tap with no recent seek applies at once.
+     *  Playback is not paused/seeked/restarted by the cycle
+     *  itself; paused redraw retained. */
     protected void cycleAspect() {
         if (player == null || backgrounded) return;
         aspectIndex = (aspectIndex + 1) % ASPECTS.length;
-        resetUserZoom();
-        // Retained frame was captured at the old scale — stale now.
-        clearReturnFrame();
-        handler.removeCallbacks(hideReturnFrameRunnable);
-        // Layout + native mode (native last, re-asserted after the
-        // surface callbacks) — see applyAspectLayout/applyAspectMode.
-        applyAspectLayout();
-        // Paused (incl. background-paused): redraw at the new scale
-        // with the muted preview, same position, still paused.
-        try {
-            if (!player.isPlaying() && !seekPreview
-                    && (backgroundPaused || userPaused || pausedSeekTarget >= 0)) {
-                if (pausedSeekTarget < 0) {
-                    long t = returnPositionMs >= 0 ? returnPositionMs : player.getTime();
-                    if (t >= 0) pausedSeekTarget = clampPausedTarget(t);
-                }
-                if (pausedSeekTarget >= 0) {
-                    safeSetTime(pausedSeekTarget);
-                    refreshPausedFrame(false);
-                }
-            }
-        } catch (Exception ignored) {}
         if (tvAspectLabel != null) tvAspectLabel.setText(ASPECT_LABELS[aspectIndex]);
         showCenterChip(getString(R.string.player_aspect_chip,
                 getString(ASPECT_LABELS[aspectIndex])), 0, 1200);
+        pendingAspectPlayer = player;
+        handler.removeCallbacks(pendingAspectApply);
+        long nowMs = android.os.SystemClock.uptimeMillis();
+        long delay = Math.max(
+                PlayerPlaybackGate.aspectApplyDelayMs(
+                        nowMs, aspectLastAppliedAtMs),
+                PlayerPlaybackGate.aspectSettleDelayMs(
+                        nowMs, lastSeekAtMs));
+        if (delay <= 0) pendingAspectApply.run();
+        else handler.postDelayed(pendingAspectApply, delay);
     }
 
     /** "..." menu — dark translucent popup like stock VLC, with ONLY

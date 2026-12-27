@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sign-in / dialog text field: an inset well on the dialog's
+     nexCard surface. Fill is nexBg (white / ivory / dark page
+     colour) so the field reads as a designed input, not a thin
+     outline floating on the same colour as the dialog — the old
+     input_bg fill matched the dialog surface exactly and the
+     SMB login fields looked like stock outlines (device
+     screenshot 26 Dec 2026). 16dp corners, hairline divider
+     stroke, 2dp accent stroke while focused. Theme attrs only,
+     so White, Dark and Dimm all resolve correctly. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="14dp"/>
+            <solid android:color="?attr/nexBg"/>
+            <stroke android:width="3dp" android:color="?attr/nexAccentFg"/>
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="14dp"/>
+            <solid android:color="?attr/nexBg"/>
+            <stroke android:width="1dp" android:color="?attr/nexDivider"/>
+        </shape>
+    </item>
+</selector>

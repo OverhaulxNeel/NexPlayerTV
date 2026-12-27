@@ -283,6 +283,11 @@ final class DlnaClient {
             Uri u = m.getUri();
             if (u == null) return null;
             String uri = u.toString();
+            // Sub-entries get the same private-IP validation as roots:
+            // a malicious LAN server must not list public http/smb/file
+            // or .apk entries into playback/install flows.
+            if (!listable(uri)) return null;
+            if ("apk".equals(ext(path(uri)))) return null;
             boolean dir = m.getType() == IMedia.Type.Directory;
             String title = m.getMeta(IMedia.Meta.Title);
             if (empty(title)) {

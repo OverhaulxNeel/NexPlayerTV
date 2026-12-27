@@ -203,7 +203,7 @@ final class PlaybackLauncher {
             // the user comes back here. Videos only — an APK never
             // reaches the player, and audio never gets the offer.
             returningFromPlayerUri = item.uri;
-            String playUri = item.isSmb ? SmbClient.playUri(item.uri, activity.smbUser, activity.smbPass) : item.uri;
+            String playUri = item.isSmb ? SmbClient.stripCredentials(item.uri) : item.uri;
             Intent i = new Intent(activity, PlayerActivity.class);
             i.putExtra(PlayerActivity.EXTRA_URI, playUri);
             i.putExtra(PlayerActivity.EXTRA_TITLE, item.name);
@@ -246,6 +246,11 @@ final class PlaybackLauncher {
             endedPrivateUri = null;
             playNextRequested = false;
             activity.startActivity(i);
+            // Video launch only (phone 7.0.0): zero-duration
+            // transition, no slide/fade over the player start.
+            // Folder/share launches keep their transition.
+            try { activity.overridePendingTransition(0, 0); }
+            catch (Exception ignored) {}
         }
     }
 
@@ -258,7 +263,7 @@ final class PlaybackLauncher {
         try {
             for (MediaItem it : activity.adapter.getItems()) {
                 if (it.isDirectory || !it.isAudio()) continue;
-                out.add(it.isSmb ? SmbClient.playUri(it.uri, activity.smbUser, activity.smbPass) : it.uri);
+                out.add(it.isSmb ? SmbClient.stripCredentials(it.uri) : it.uri);
             }
         } catch (Exception ignored) {}
         return out;
@@ -290,7 +295,7 @@ final class PlaybackLauncher {
             for (MediaItem it : activity.adapter.getItems()) {
                 if (it.isDirectory || !isSubtitle(it.name)) continue;
                 if (!it.name.startsWith(base)) continue;
-                out.add(it.isSmb ? SmbClient.playUri(it.uri, activity.smbUser, activity.smbPass) : it.uri);
+                out.add(it.isSmb ? SmbClient.stripCredentials(it.uri) : it.uri);
             }
             // v3.0-tv: All Videos mode has no folder listing in
             // the adapter (the list is flat, from many folders), so

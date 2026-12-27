@@ -184,7 +184,7 @@ public class PlayerHistoryKeyGuardTest {
         String state = stripComments(source("PlayerStateChunk.java"));
         assertTrue(state.contains("player.setVideoScale(ASPECTS[aspectIndex]);"));
         assertTrue(state.contains("player.setAspectRatio("));
-        assertTrue(state.contains("\"16:9\""));
+        assertTrue(stripComments(source("PlayerPlaybackGate.java")).contains("\"16:9\""));
         assertTrue(state.indexOf("player.setVideoScale")
                 < state.indexOf("player.setAspectRatio"));
         assertFalse(state.contains(".setScale("));

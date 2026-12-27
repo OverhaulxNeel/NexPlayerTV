@@ -186,7 +186,7 @@ abstract class PlayerControlsChunk extends PlayerTrackMatchChunk {
                 // Errored while backgrounded: this Play press is the
                 // retry trigger (startPlayback clears the state).
                 userPaused = false;
-                startPlayback(forceSmb1, false);
+                startPlaybackGuarded(false);
                 setPlayIcon(true);
             } else {
                 // THE manual resume after Home/lock: clear the
@@ -347,6 +347,7 @@ abstract class PlayerControlsChunk extends PlayerTrackMatchChunk {
             long len = player.getLength();
             long t = Math.max(0, targetMs);
             if (len > 0 && t > len) t = len;
+            lastSeekAtMs = android.os.SystemClock.uptimeMillis();
             player.setTime(t);
         } catch (Exception e) { NexLog.survived("seek", e); }
     }

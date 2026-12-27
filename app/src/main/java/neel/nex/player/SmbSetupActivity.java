@@ -1,10 +1,5 @@
 package neel.nex.player;
 
-import android.app.AlertDialog;
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.Context;
-import android.content.DialogInterface;
 import android.os.Bundle;
 import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
@@ -19,7 +14,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 
 /**
  * SMB User Mode setup: auto-scan the network for SMB servers, tap a server
- * to see its shares, tap a share to open it.
+ * to open its root in BrowserActivity, where VLC lists its shares.
  * Manual entry is always available (prefilled with the author's router the router's address).
  * Saved servers are remembered in Prefs.
  *
@@ -28,11 +23,12 @@ import androidx.recyclerview.widget.LinearLayoutManager;
  *  username — e.g. an entry saved by a Guest tap or a manual CONNECT with
  *  blank fields. onRowClick treated that non-null result as "we have
  *  credentials" and listed shares as guest, the router rejected it, and
- *  showShares() only wrote "Access denied" into the status line with no
- *  way to retry. Now: an empty username is NOT a saved credential (see
- *  Prefs.credsFor), tapping a server with no real saved login ALWAYS
- *  shows the username/password dialog FIRST, a failed listing offers
- *  the dialog again with Cancel, and saved entries are deduped by host
+ *  the old setup share page only wrote "Access denied" into the status
+ *  line with no way to retry. Now: an empty username is NOT a saved
+ *  credential (see Prefs.credsFor), tapping a server with no real saved
+ *  login ALWAYS shows the username/password dialog FIRST (its Guest
+ *  button is the guest path — no guest-first probe), a failed Browser
+ *  listing offers the dialog again, and saved entries are deduped by host
  *  (Prefs.saveServer) so a stale empty entry can never shadow real creds.
  */
 public class SmbSetupActivity extends SmbSetupCredsChunk {
@@ -41,6 +37,7 @@ public class SmbSetupActivity extends SmbSetupCredsChunk {
         super.onCreate(savedInstanceState);
         smb = new SmbClient(this);
         setContentView(R.layout.activity_smb_setup);
+        SecUtil.guardSensitiveWindow(getWindow());
         status = findViewById(R.id.scanStatus);
         list = findViewById(R.id.serverList);
         list.setLayoutManager(new LinearLayoutManager(this));
@@ -49,9 +46,6 @@ public class SmbSetupActivity extends SmbSetupCredsChunk {
             @Override public void onLongClick(SmbClient.SmbServer server) { onServerLongClick(server); }
         });
         refreshSavedHosts();
-        shareAdapter = new ShareListAdapter(shareRows, new ShareListAdapter.Listener() {
-            @Override public void onClick(String row) { openShare(currentHost, row, pendingUser, pendingPass); }
-        });
         list.setAdapter(adapter); // v11 fix 4: set ONCE here, never again — scan handlers only notifyDataSetChanged()
         if (TvUtil.isTelevision(this)) {
             // Scroll fluency (see BrowserActivity): no row
@@ -61,59 +55,6 @@ public class SmbSetupActivity extends SmbSetupCredsChunk {
             list.setItemViewCacheSize(8);
             list.setOverScrollMode(View.OVER_SCROLL_NEVER);
         }
-        btnSignIn = findViewById(R.id.btnSignIn);
-        if (btnSignIn != null) {
-            // v1.0-tv6 (Bug 1): key icon + "SIGN IN" as one centred unit
-            // (was drawableStart: icon pinned to the far left edge).
-            TvUtil.setKeyIconText(btnSignIn);
-            btnSignIn.setVisibility(View.GONE);
-            btnSignIn.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    if (currentHost != null) askCredentialsForServer(currentHost, pendingUser);
-                }
-            });
-        }
-        btnDetails = findViewById(R.id.btnDetails);
-        if (btnDetails != null) {
-            btnDetails.setVisibility(View.GONE);
-            btnDetails.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    if (lastErrorDetails == null || lastErrorDetails.isEmpty()) return;
-                    new AlertDialog.Builder(SmbSetupActivity.this)
-                            .setTitle(R.string.browser_details_title)
-                            .setMessage(lastErrorDetails)
-                            .setPositiveButton(android.R.string.ok, null)
-                            .setNeutralButton(R.string.browser_details_copy,
-                                    new DialogInterface.OnClickListener() {
-                                @Override public void onClick(DialogInterface d, int which) {
-                                    ClipboardManager cm = (ClipboardManager)
-                                            getSystemService(Context.CLIPBOARD_SERVICE);
-                                    if (cm != null) cm.setPrimaryClip(
-                                            SecUtil.sensitiveClip("NexPlayer diagnostics",
-                                                    lastErrorDetails));
-                                    android.widget.Toast.makeText(SmbSetupActivity.this,
-                                            R.string.browser_details_copied,
-                                            android.widget.Toast.LENGTH_SHORT).show();
-                                }
-                            })
-                            .show();
-                }
-            });
-        }
-        // v11 fix 5c: live progress from SmbClient into the status line
-        // while a share listing runs (background thread -> UI thread).
-        smb.setProgressListener(new SmbClient.ProgressListener() {
-            @Override public void onProgress(final String step) {
-                runOnUiThread(new Runnable() {
-                    @Override public void run() {
-                        // v3.4: the screen may have closed while the work ran.
-                        if (isFinishing() || isDestroyed()) return;
-                        if (showingShares && status != null) status.setText(step);
-                    }
-                });
-            }
-        });
-
         btnScan = findViewById(R.id.btnScan);
         scanSpinner = findViewById(R.id.scanSpinner);
         btnScan.setOnClickListener(new View.OnClickListener() {
@@ -130,6 +71,8 @@ public class SmbSetupActivity extends SmbSetupCredsChunk {
                     | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             manualPass.setTransformationMethod(
                     PasswordTransformationMethod.getInstance());
+            DialogInputs.wirePasswordToggle(
+                    findViewById(R.id.btnShowPass), manualPass);
         }
         findViewById(R.id.btnConnect).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { connectManual(); }
@@ -213,10 +156,6 @@ public class SmbSetupActivity extends SmbSetupCredsChunk {
     protected void wireTvFocus() {
         wireTvFocusRing(findViewById(R.id.btnScan),
                 "btn_tv_primary_focused", "btn_tv_primary", "Scan");
-        wireTvFocusRing(btnSignIn,
-                "btn_tv_primary_focused", "btn_tv_primary", "SignIn");
-        wireTvFocusRing(btnDetails,
-                "btn_tv_white_focused", "btn_tv_white", "Details");
         wireTvFocusRing(findViewById(R.id.etHost),
                 "field_bg_focused", "field_bg", "Host");
         wireTvFocusRing(findViewById(R.id.etShare),
@@ -253,8 +192,12 @@ public class SmbSetupActivity extends SmbSetupCredsChunk {
                 @Override public boolean onKey(View v, int keyCode, KeyEvent event) {
                     if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
                     if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                        // Pinned chain: password -> Remember ->
+                        // CONNECT (Show/Hide is Right from here).
+                        View remember = findViewById(R.id.cbRememberPass);
                         View connect = findViewById(R.id.btnConnect);
-                        if (connect != null) connect.requestFocus();
+                        if (remember != null) remember.requestFocus();
+                        else if (connect != null) connect.requestFocus();
                         return true;
                     }
                     if (keyCode == KeyEvent.KEYCODE_ENTER

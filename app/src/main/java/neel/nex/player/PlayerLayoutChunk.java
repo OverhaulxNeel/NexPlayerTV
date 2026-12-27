@@ -1,9 +1,11 @@
 package neel.nex.player;
 
 import android.content.pm.ActivityInfo;
+import android.os.SystemClock;
 import android.content.res.Configuration;
 import android.view.ViewGroup;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.TextView;
 
 import androidx.core.graphics.Insets;
@@ -191,98 +193,275 @@ abstract class PlayerLayoutChunk extends PlayerStartChunk {
      *  rotation FIRST, then lifts the cover and starts playback — so
      *  playback can never stall forever, and it can never start in
      *  portrait either. */
-    protected boolean deferredStartWaited = false;
+    protected long deferredStartDeadlineMs = 0;
+    protected long coverHideDeadlineMs = 0;
     protected void maybeStartPlayback() {
         if (playbackStarted || isFinishing() || isDestroyed()) return;
-        // Deferred first start must not fire in the background;
-        // onResume re-runs this when the user comes back.
         if (backgrounded) return;
         handler.removeCallbacks(deferredPlaybackStart);
-        boolean landscapeRequired = prefs != null && "landscape".equals(videoOrientation());
         boolean isLandscape = getResources().getConfiguration().orientation
                 == Configuration.ORIENTATION_LANDSCAPE;
-        if (landscapeRequired && !isLandscape) {
-            if (!deferredStartWaited) {
-                deferredStartWaited = true;
-                handler.postDelayed(deferredPlaybackStart, 2000);
+        if (!isLandscape && !landscapeFallbackApplied) {
+            // 2 s deadline armed once (phone 7.0.0): onCreate ->
+            // onResume re-entries neither cancel nor extend it,
+            // so the safety net cannot fire instantly in
+            // portrait (the old boolean did exactly that).
+            long now = SystemClock.uptimeMillis();
+            deferredStartDeadlineMs = PlayerPlaybackGate.armDeadline(
+                    now, deferredStartDeadlineMs);
+            if (!PlayerPlaybackGate.safetyNetDue(now, deferredStartDeadlineMs)) {
+                handler.postDelayed(deferredPlaybackStart,
+                        PlayerPlaybackGate.remainingWaitMs(
+                                now, deferredStartDeadlineMs));
                 return;
             }
-            // Safety net: the system never rotated — rotate in-app
-            // first, then lift the cover and start.
-            checkLandscapeFallback();
+            // Safety net: rotate in-app FIRST (synchronous,
+            // final geometry), then start. Zero-size root posts
+            // and re-enters; never attach at portrait size.
+            if (!checkLandscapeFallback()) return;
+        }
+        deferredStartDeadlineMs = 0;
+        // A cover already up for the portrait wait stays up
+        // THROUGH attach (phone 7.0.0): post-attach surface
+        // churn is what flashed. It lifts on Playing + two
+        // frames, 1.5 s safety. Normal landscape TV start has
+        // no cover up and gains none — title/controls stay
+        // visible during SMB buffering, no new black flash.
+        if (portraitCover != null
+                && portraitCover.getVisibility() == View.VISIBLE) {
+            startCoverHeld = true;
+            startCoverGeneration++;
+            handler.removeCallbacks(startCoverSafety);
+            handler.postDelayed(startCoverSafety, 1500);
+        }
+        playbackStarted = true;
+        startPlaybackGuarded(true);
+    }
+
+    /** First start must never crash the start page: synchronous
+     *  engine/attach/media failure becomes the error dialog
+     *  with the cover lifted. */
+    protected void startPlaybackGuarded(boolean deferIfBackgrounded) {
+        try {
+            startPlayback(forceSmb1, deferIfBackgrounded);
+        } catch (Exception e) {
+            NexLog.survived("start playback", e);
+            forceHidePortraitCover();
+            if (!isFinishing() && !isDestroyed()) {
+                showErrorDialog(getString(R.string.player_error_playback));
+            }
+        }
+    }
+
+    protected boolean startCoverHeld = false;
+    protected int startCoverGeneration = 0;
+    protected final Runnable startCoverSafety = new Runnable() {
+        @Override public void run() {
+            startCoverHeld = false;
             hidePortraitCover();
-            playbackStarted = true;
-            startPlayback(forceSmb1, true);
+        }
+    };
+
+    /** Hide the black portrait cover only at settled geometry
+     *  (PlayerPlaybackGate.coverCanHide), polling briefly with
+     *  a 700 ms bound; no-op while held through attach. */
+    protected void hidePortraitCover() {
+        if (startCoverHeld) return;
+        if (portraitCover == null
+                || portraitCover.getVisibility() == View.GONE) return;
+        if (isFinishing() || isDestroyed()) {
+            portraitCover.setVisibility(View.GONE);
             return;
         }
-        hidePortraitCover();
-        playbackStarted = true;
-        startPlayback(forceSmb1, true);
+        boolean configLandscape = getResources().getConfiguration().orientation
+                == Configuration.ORIENTATION_LANDSCAPE;
+        int rootW = playerRoot != null ? playerRoot.getWidth() : 0;
+        int rootH = playerRoot != null ? playerRoot.getHeight() : 0;
+        long now = SystemClock.uptimeMillis();
+        if (PlayerPlaybackGate.coverCanHide(
+                true, configLandscape,
+                landscapeFallbackApplied, rootW, rootH)
+                || (coverHideDeadlineMs > 0 && now >= coverHideDeadlineMs)) {
+            coverHideDeadlineMs = 0;
+            portraitCover.setVisibility(View.GONE);
+            return;
+        }
+        if (coverHideDeadlineMs == 0) coverHideDeadlineMs = now + 700;
+        handler.postDelayed(this::hidePortraitCover, 50);
     }
 
-    /** Hide the black portrait cover — only once the window is
-     *  actually landscape, or the in-app rotation has been applied. */
-    protected void hidePortraitCover() {
-        if (portraitCover != null) portraitCover.setVisibility(View.GONE);
+    /** Error dialog must never sit behind the start cover. */
+    protected void forceHidePortraitCover() {
+        coverHideDeadlineMs = 0;
+        startCoverHeld = false;
+        startCoverGeneration++;
+        handler.removeCallbacks(startCoverSafety);
+        if (portraitCover != null) {
+            portraitCover.animate().cancel();
+            portraitCover.setAlpha(1f);
+            portraitCover.setVisibility(View.GONE);
+        }
     }
 
-    /** Runtime landscape fallback — the definitive belt-and-braces fix.
-     *  The manifest already declares landscape and applyOrientation()
-     *  requests it, and the v7 recording proved the player IS landscape
-     *  on the device (the "small box" was the MIUI recorder's portrait
-     *  canvas, not the app). But if the system ever IGNORES the request
-     *  (rotation lock, OEM quirk), this runs 500 ms after onResume: if
-     *  the setting is "landscape" and the window is STILL portrait, the
-     *  player root view is rotated 90 degrees in-app, pivoted at its
-     *  centre, with its width/height swapped — so the video fills the
-     *  screen landscape regardless of what the system did. It only runs
-     *  when the system orientation request was ignored, and only once
-     *  per playback (guarded by landscapeFallbackApplied). */
-    protected void checkLandscapeFallback() {
-        if (backgrounded || isFinishing() || isDestroyed()) return;
-        if (landscapeFallbackApplied || prefs == null || playerRoot == null) return;
-        if (!"landscape".equals(videoOrientation())) return;
-        if (getResources().getConfiguration().orientation != Configuration.ORIENTATION_PORTRAIT) return;
-        landscapeFallbackApplied = true;
-        layoutForScreen();
-        playerRoot.post(new Runnable() {
+    /** Playing: held start cover lifts after two frames with a
+     *  200 ms fade; otherwise the geometry-guarded lift. Also
+     *  the once-per-playback refresh-rate match point. */
+    protected void liftStartCoverOnPlaying() {
+        matchRefreshRate();
+        if (!startCoverHeld || portraitCover == null
+                || portraitCover.getVisibility() == View.GONE) {
+            startCoverHeld = false;
+            hidePortraitCover();
+            return;
+        }
+        startCoverHeld = false;
+        handler.removeCallbacks(startCoverSafety);
+        final int generation = ++startCoverGeneration;
+        portraitCover.postOnAnimation(new Runnable() {
             @Override public void run() {
-                try {
-                    int w = playerRoot.getWidth();
-                    int h = playerRoot.getHeight();
-                    if (w <= 0 || h <= 0) return;
-                    // Rotate in place around the centre, then swap the
-                    // root's width/height so the rotated view fills the
-                    // (portrait) window as a landscape frame.
-                    playerRoot.setPivotX(w / 2f);
-                    playerRoot.setPivotY(h / 2f);
-                    playerRoot.setRotation(90);
-                    android.view.ViewGroup.LayoutParams lp = playerRoot.getLayoutParams();
-                    lp.width = h;
-                    lp.height = w;
-                    playerRoot.setLayoutParams(lp);
-                    playerRoot.post(new Runnable() {
-                        @Override public void run() {
-                            playerRoot.setPivotX(playerRoot.getWidth() / 2f);
-                            playerRoot.setPivotY(playerRoot.getHeight() / 2f);
-                        }
-                    });
-                } catch (Exception ignored) {}
+                if (generation != startCoverGeneration) return;
+                portraitCover.postOnAnimation(new Runnable() {
+                    @Override public void run() {
+                        if (generation != startCoverGeneration
+                                || portraitCover.getVisibility()
+                                        == View.GONE) return;
+                        portraitCover.animate().alpha(0f)
+                                .setDuration(200)
+                                .withEndAction(new Runnable() {
+                                    @Override public void run() {
+                                        if (generation
+                                                != startCoverGeneration)
+                                            return;
+                                        portraitCover.setVisibility(View.GONE);
+                                        portraitCover.setAlpha(1f);
+                                    }
+                                }).start();
+                    }
+                });
             }
         });
     }
 
-    /** Undo the in-app rotation fallback (called when the system finally
-     *  reports landscape — the rotated root would otherwise double-rotate). */
+    /** Refresh-rate matching (phone 7.0.0): closest
+     *  integer-multiple display mode for the video fps, once
+     *  per playback, same resolution only, current mode kept
+     *  when already a multiple — no gratuitous switch under
+     *  direct rendering. */
+    protected void matchRefreshRate() {
+        try {
+            if (player == null || player.getMedia() == null) return;
+            if (refreshMatchedPlayer == player) return;
+            refreshMatchedPlayer = player;
+            org.videolan.libvlc.interfaces.IMedia media = player.getMedia();
+            double fps = 0;
+            for (int i = 0; i < media.getTrackCount(); i++) {
+                org.videolan.libvlc.interfaces.IMedia.Track t = media.getTrack(i);
+                if (t instanceof org.videolan.libvlc.interfaces.IMedia.VideoTrack) {
+                    org.videolan.libvlc.interfaces.IMedia.VideoTrack vt =
+                            (org.videolan.libvlc.interfaces.IMedia.VideoTrack) t;
+                    if (vt.frameRateDen > 0 && vt.frameRateNum > 0)
+                        fps = (double) vt.frameRateNum / vt.frameRateDen;
+                    break;
+                }
+            }
+            if (fps < 10 || fps > 120) return;
+            android.view.Display display = getWindowManager().getDefaultDisplay();
+            android.view.Display.Mode current = display.getMode();
+            android.view.Display.Mode best = null;
+            double bestErr = Double.MAX_VALUE;
+            for (android.view.Display.Mode m : display.getSupportedModes()) {
+                if (m.getPhysicalWidth() != current.getPhysicalWidth()
+                        || m.getPhysicalHeight() != current.getPhysicalHeight())
+                    continue;
+                double ratio = m.getRefreshRate() / fps;
+                double err = Math.abs(ratio - Math.round(ratio));
+                if (err < bestErr) { bestErr = err; best = m; }
+            }
+            double curRatio = current.getRefreshRate() / fps;
+            double curErr = Math.abs(curRatio - Math.round(curRatio));
+            NexLog.note("refresh match fps=" + fps
+                    + " current=" + current.getRefreshRate()
+                    + "Hz err=" + curErr
+                    + " best=" + (best == null ? -1
+                            : best.getRefreshRate())
+                    + "Hz err=" + bestErr);
+            if (PlayerPlaybackGate.refreshModeAlreadyGood(curErr))
+                return;
+            if (best != null && best.getModeId() != current.getModeId()
+                    && bestErr < 0.02) {
+                WindowManager.LayoutParams lp =
+                        getWindow().getAttributes();
+                lp.preferredDisplayModeId = best.getModeId();
+                getWindow().setAttributes(lp);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    /** Runtime landscape fallback, synchronous final geometry
+     *  (phone 7.0.0): swapped size, pivot at swapped centre,
+     *  rotate, centring translation — one operation. The old
+     *  posted double-pivot shifted the frame (h-w)/2 off
+     *  centre (tiny rotated corner). Returns false only when
+     *  the root has no size yet (posted re-entry). */
+    protected int landscapeFallbackGeneration = 0;
+    protected boolean checkLandscapeFallback() {
+        if (backgrounded || isFinishing() || isDestroyed()) return true;
+        if (landscapeFallbackApplied || prefs == null || playerRoot == null) return true;
+        if (getResources().getConfiguration().orientation != Configuration.ORIENTATION_PORTRAIT) return true;
+        int w = playerRoot.getWidth();
+        int h = playerRoot.getHeight();
+        if (w <= 0 || h <= 0) {
+            final int generation = ++landscapeFallbackGeneration;
+            playerRoot.post(new Runnable() {
+                @Override public void run() {
+                    if (generation != landscapeFallbackGeneration) return;
+                    if (checkLandscapeFallback() && !playbackStarted) {
+                        maybeStartPlayback();
+                    }
+                }
+            });
+            return false;
+        }
+        landscapeFallbackGeneration++;
+        landscapeFallbackApplied = true;
+        layoutForScreen();
+        try {
+            float[] t = PlayerPlaybackGate.fallbackTranslation(w, h);
+            android.view.ViewGroup.LayoutParams lp = playerRoot.getLayoutParams();
+            lp.width = h;
+            lp.height = w;
+            playerRoot.setLayoutParams(lp);
+            playerRoot.setPivotX(h / 2f);
+            playerRoot.setPivotY(w / 2f);
+            playerRoot.setRotation(90);
+            playerRoot.setTranslationX(t[0]);
+            playerRoot.setTranslationY(t[1]);
+        } catch (Exception ignored) {}
+        return true;
+    }
+
+    /** Undo the in-app rotation fallback; invalidates posted
+     *  applies and resets translation/pivot. */
     protected void clearLandscapeFallback() {
+        landscapeFallbackGeneration++;
         if (!landscapeFallbackApplied || playerRoot == null) return;
         landscapeFallbackApplied = false;
         try {
             playerRoot.setRotation(0);
+            playerRoot.setTranslationX(0f);
+            playerRoot.setTranslationY(0f);
             android.view.ViewGroup.LayoutParams lp = playerRoot.getLayoutParams();
             lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
             lp.height = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
             playerRoot.setLayoutParams(lp);
+            playerRoot.post(new Runnable() {
+                @Override public void run() {
+                    if (!landscapeFallbackApplied) {
+                        playerRoot.setPivotX(playerRoot.getWidth() / 2f);
+                        playerRoot.setPivotY(playerRoot.getHeight() / 2f);
+                    }
+                }
+            });
         } catch (Exception ignored) {}
         layoutForScreen();
     }

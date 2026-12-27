@@ -180,6 +180,51 @@ final class DataWipe {
     private static final ConcurrentHashMap<String, Long> HOST_PURGED_AT =
             new ConcurrentHashMap<>();
     private static volatile long clearAllAt = 0;
+    // Forget/re-add race guard (nanoTime, process-local): the page
+    // knows about a forget instantly now, so the user can re-add
+    // the same server and save a NEW login while the background
+    // total wipe is still queued. purgeHost must not delete that
+    // new login when it finally runs.
+    private static final ConcurrentHashMap<String, Long> FORGOT_AT =
+            new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Long> LOGIN_SAVED_AT =
+            new ConcurrentHashMap<>();
+    // Forget batches (one timestamp per forget, shared by the
+    // host + name/IP aliases) the user has already answered —
+    // by logging in again, choosing Guest, or connecting
+    // manually. The instant-ask marker must fire exactly ONCE
+    // after a forget: fixed4 keyed it per alias and only the
+    // address a login was saved under cleared, so the server
+    // NAME alias kept forcing the sign-in page on every tap
+    // for the rest of the session, even with a saved login.
+    // FORGOT_AT itself stays for purgeHost's re-add race guard.
+    private static final java.util.Set<Long> FORGET_RESOLVED_AT =
+            ConcurrentHashMap.newKeySet();
+
+    static void markForgotten(Set<String> hosts) {
+        long now = System.nanoTime();
+        for (String h : hosts) FORGOT_AT.put(h, now);
+    }
+
+    static void noteLoginSaved(String rawHost) {
+        String h = normalizeHost(rawHost);
+        if (h.isEmpty()) return;
+        LOGIN_SAVED_AT.put(h, System.nanoTime());
+        clearForgotten(h);
+    }
+
+    /** The user answered the post-forget sign-in (Connect,
+     *  Guest, or a manual CONNECT): never ask again for this
+     *  forget — normal saved/guest flow from here, as before.
+     *  Clears the whole alias batch, whichever alias the
+     *  answer was typed under. */
+    static void clearForgotten(String rawHost) {
+        Long forgot = FORGOT_AT.get(normalizeHost(rawHost));
+        if (forgot == null) return;
+        if (FORGET_RESOLVED_AT.size() > 512) FORGET_RESOLVED_AT.clear();
+        FORGET_RESOLVED_AT.add(forgot);
+    }
+
 
     static long generation() { return GENERATION.get(); }
 
@@ -251,6 +296,61 @@ final class DataWipe {
 
     // ---------------------------------------------------- forget a host
 
+    /** Forget, instant half: drop the saved login (incl. session
+     *  login), cached-server entry, saved share and preferred marker
+     *  and bump the purge generation SYNCHRONOUSLY, on the UI thread,
+     *  before the background purgeHost() total wipe. Small prefs
+     *  writes only (apply()), no file IO. Without this the add-server
+     *  page still read the old login from Prefs until the wipe thread
+     *  ran: a rescan re-added the row with its "Saved login" marker,
+     *  refreshManualForm refilled the user + "password saved" hint,
+     *  and a tap/manual CONNECT could silently reuse the forgotten
+     *  password instead of asking. After this returns, credsFor()
+     *  is null everywhere and wasForgotten() makes the next tap
+     *  ask instantly, exactly once (see FORGET_RESOLVED_AT).
+     *  purgeHost() still runs afterwards for history/caches/keystore
+     *  and is idempotent over what this already removed. */
+    static void forgetLoginNow(Context ctx, String rawHost, String rawAlias) {
+        String host = normalizeHost(rawHost);
+        if (host.isEmpty() || ctx == null) return;
+        Context app = ctx.getApplicationContext();
+        Set<String> hosts = aliasesFor(app, host);
+        String alias = normalizeHost(rawAlias);
+        if (!alias.isEmpty()) hosts.add(alias);
+        bumpForHosts(hosts);
+        markForgotten(hosts);
+        Prefs prefs = new Prefs(app);
+        KeyMatcher hostM = hostFieldMatcher(hosts);
+        prefs.removeServersMatching(hostM);
+        prefs.removeCachedServersMatching(hostM);
+        prefs.removeSavedSharesMatching(hostM);
+        prefs.clearPreferredServerIfMatching(hostM);
+        // Live forget (fixed4): libVLC's keystore copy must go NOW,
+        // synchronously, with the alias set captured above — not in
+        // the background purgeHost, which re-derives aliases from
+        // the cache this method just cleared (name/IP alias loss)
+        // and left a window where guest-first browse silently
+        // re-authenticated from the keystore: no password asked
+        // until an app restart. Small locked file rewrite.
+        try { VlcSmb.forgetStoredCredential(app, hosts); }
+        catch (Exception ignored) {}
+    }
+
+    /** True when this host was forgotten this session and the
+     *  user has not answered that forget yet (login, Guest or
+     *  manual connect — under ANY alias of the server): the
+     *  next tap asks for the password instantly, once — no
+     *  guest-first shares page, no denied-share popup after. */
+    static boolean wasForgotten(String rawHost) {
+        String h = normalizeHost(rawHost);
+        Long forgot = FORGOT_AT.get(h);
+        if (forgot == null || FORGET_RESOLVED_AT.contains(forgot)) {
+            return false;
+        }
+        Long saved = LOGIN_SAVED_AT.get(h);
+        return saved == null || saved <= forgot;
+    }
+
     /** TOTAL WIPE for one SMB host. See the class doc for the full
      *  list. Synchronous; call off the UI thread. */
     static Result purgeHost(Context ctx, String rawHost) {
@@ -266,7 +366,24 @@ final class DataWipe {
 
         Prefs prefs = new Prefs(app);
         KeyMatcher uriM = uriMatcher(hosts);
-        KeyMatcher hostM = hostFieldMatcher(hosts);
+        // A login re-saved after the forget (instant re-add) is the
+        // user's new login, not the forgotten one: keep it, its
+        // cached-server entry and saved share. History/caches of
+        // the old login are still wiped below.
+        Set<String> loginHosts = new HashSet<>(hosts);
+        for (String h : hosts) {
+            Long forgot = FORGOT_AT.get(h);
+            Long saved = LOGIN_SAVED_AT.get(h);
+            if (forgot != null && saved != null && saved > forgot) {
+                // Re-saved under one alias = re-saved for the
+                // server: keep every alias's entry, or a login
+                // stored under the name would be wiped by a
+                // forget recorded under the address (and back).
+                loginHosts.clear();
+                break;
+            }
+        }
+        KeyMatcher hostM = hostFieldMatcher(loginHosts);
 
         // Saved login (incl. legacy stores) + discovery/share memory.
         r.logins = prefs.removeServersMatching(hostM);

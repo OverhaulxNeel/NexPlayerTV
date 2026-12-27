@@ -1,26 +1,12 @@
 package neel.nex.player;
 
-import android.app.AlertDialog;
-import android.content.DialogInterface;
 import android.content.Intent;
-import android.text.InputType;
-import android.text.method.PasswordTransformationMethod;
-import android.view.Gravity;
-import android.view.KeyEvent;
-import android.view.WindowManager;
-import android.view.inputmethod.EditorInfo;
-import android.widget.Button;
 import android.widget.CheckBox;
-import android.widget.CompoundButton;
 import android.widget.EditText;
-import android.widget.LinearLayout;
-import android.widget.TextView;
-
-
 
 /**
  * SMB User Mode setup: auto-scan the network for SMB servers, tap a server
- * to see its shares, tap a share to open it.
+ * to open its root in BrowserActivity, where VLC lists its shares.
  * Manual entry is always available (prefilled with the author's router the router's address).
  * Saved servers are remembered in Prefs.
  *
@@ -29,145 +15,48 @@ import android.widget.TextView;
  *  username — e.g. an entry saved by a Guest tap or a manual CONNECT with
  *  blank fields. onRowClick treated that non-null result as "we have
  *  credentials" and listed shares as guest, the router rejected it, and
- *  showShares() only wrote "Access denied" into the status line with no
- *  way to retry. Now: an empty username is NOT a saved credential (see
- *  Prefs.credsFor), tapping a server with no real saved login ALWAYS
- *  shows the username/password dialog FIRST, a failed listing offers
- *  the dialog again with Cancel, and saved entries are deduped by host
+ *  the old setup share page only wrote "Access denied" into the status
+ *  line with no way to retry. Now: an empty username is NOT a saved
+ *  credential (see Prefs.credsFor), tapping a server with no real saved
+ *  login ALWAYS shows the username/password dialog FIRST (its Guest
+ *  button is the guest path — no guest-first probe), a failed Browser
+ *  listing offers the dialog again, and saved entries are deduped by host
  *  (Prefs.saveServer) so a stale empty entry can never shadow real creds.
  */
 /** Chunk of SmbSetupActivity — split for size only; behavior identical to the
  *  original single file. See SmbSetupActivity for the assembled class. */
 abstract class SmbSetupCredsChunk extends SmbSetupSharesChunk {
     protected void askCredentialsForServer(final String host, String prefillUser) {
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        DialogInputs.padDialog(layout);
-        final EditText etUser = new EditText(this);
-        DialogInputs.style(etUser);
-        etUser.setHint(R.string.smb_user_hint);
-        if (prefillUser != null && !prefillUser.isEmpty()) etUser.setText(prefillUser);
-        // v1-tv4 (TV keyboard, photo 8334): Enter must act as NEXT, not
-        // a newline. The fields were multi-line by default, so the TV
-        // on-screen keyboard's return key inserted a new line instead
-        // of moving on. Username Enter -> Password field.
-        etUser.setSingleLine(true);
-        etUser.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        final EditText etPass = new EditText(this);
-        DialogInputs.style(etPass);
-        DialogInputs.topMargin(etPass, 12);
-        etPass.setHint(R.string.smb_pass_hint);
-        // Password Enter -> Connect (via the editor-action listener
-        // below, which clicks the dialog's positive button).
-        // ORDER MATTERS: setSingleLine() rewrites the input type and
-        // can drop the password masking transformation — with the
-        // old order (input type, then singleLine) the field showed
-        // the password in PLAIN TEXT while typing with "Show
-        // password" off, and only masked after toggling it on/off.
-        // Single-line first, then the password input type, then the
-        // masking transformation explicitly: masked from the start.
-        etPass.setSingleLine(true);
-        etPass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        etPass.setTransformationMethod(PasswordTransformationMethod.getInstance());
-        etPass.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        // v9: "Show password" toggle + hint — the router password
-        // contains : % ) characters that are easy to mistype blind, and
-        // a single wrong character is an "Access denied" with no other
-        // clue. The password is still read untrimmed (see below).
-        final CheckBox cbShow = new CheckBox(this);
-        cbShow.setText(R.string.smb_show_password);
-        cbShow.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                int selStart = etPass.getSelectionStart();
-                int selEnd = etPass.getSelectionEnd();
-                etPass.setInputType(InputType.TYPE_CLASS_TEXT | (isChecked
-                        ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                        : InputType.TYPE_TEXT_VARIATION_PASSWORD));
-                etPass.setTransformationMethod(isChecked
-                        ? null : PasswordTransformationMethod.getInstance());
-                int len = etPass.getText().length();
-                etPass.setSelection(Math.max(0, Math.min(selStart, len)),
-                        Math.max(0, Math.min(selEnd, len)));
-            }
-        });
-        TextView hint = new TextView(this);
-        // v1-tv4: generic wording — the old hint named "your router's
-        // USB Sharing panel", which is specific to the author's router and
-        // means nothing for any other server.
-        hint.setText(R.string.smb_password_hint_case);
-        hint.setTextSize(13);
-        DialogInputs.topMargin(hint, 8);
-        // 6.0.0 port (phone 5.3): unticked = this session only.
-        final CheckBox cbRemember = new CheckBox(this);
-        cbRemember.setText(R.string.smb_remember_password);
-        cbRemember.setChecked(!SessionLogins.sessionOnly(host));
-        cbRemember.setFocusable(true);
-        layout.addView(etUser);
-        layout.addView(etPass);
-        layout.addView(cbShow);
-        layout.addView(cbRemember);
-        layout.addView(hint);
-        // v1-tv4: generic wording — "(your router has a fixed one)"
-        // is specific to the author's router; other servers have no fixed
-        // router username, so the dialog must not say that.
-        final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.smb_sign_in_title, host))
-                .setMessage(R.string.smb_sign_in_msg)
-                .setView(layout)
-                .setPositiveButton(R.string.smb_connect, new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int which) {
-                        pendingUser = etUser.getText().toString().trim();
-                        pendingPass = etPass.getText().toString();
-                        SessionLogins.setRemember(host, cbRemember.isChecked());
-                        // v12: remember the login NOW — the user just
-                        // typed it and tapped Connect. Do NOT wait for a
-                        // successful listing: a crash or a slow server
-                        // must never lose a login the user already saved.
+        // One shared designed sign-in dialog (DialogInputs);
+        // this caller keeps only its semantics: remember the
+        // login now (never wait for a successful listing — a
+        // crash or slow server must not lose a typed login),
+        // refresh the saved/manual UI, then open the server
+        // root — VLC lists its shares there.
+        DialogInputs.signInDialog(this, host, prefillUser, true,
+                new DialogInputs.SignInCallback() {
+                    @Override public void onConnect(String user, String pass,
+                                                    boolean remember) {
+                        // Answered: the forget marker never asks again.
+                        DataWipe.clearForgotten(host);
+                        pendingUser = user;
+                        pendingPass = pass; // never trimmed (helper)
+                        SessionLogins.setRemember(host, remember);
                         if (!pendingUser.isEmpty()) {
-                            new Prefs(selfSmbSetupActivity()).saveServer(host, "", pendingUser, pendingPass);
+                            new Prefs(selfSmbSetupActivity())
+                                    .saveServer(host, "", pendingUser, pendingPass);
                             refreshSavedHosts();
                             refreshManualForm();
                         }
-                        showShares(host, pendingUser, pendingPass);
+                        openShare(host, "", pendingUser, pendingPass);
                     }
-                })
-                .setNegativeButton(R.string.smb_guest, new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int which) {
+                    @Override public void onGuest() {
+                        DataWipe.clearForgotten(host);
                         pendingUser = "";
                         pendingPass = "";
-                        showShares(host, "", "");
+                        openShare(host, "", "", "");
                     }
-                })
-                .setNeutralButton(android.R.string.cancel, null)
-                .show();
-        // v1-tv4: Password Enter -> Connect. The editor-action listener
-        // clicks the dialog's positive button, running exactly the
-        // same code as tapping CONNECT.
-        etPass.setOnEditorActionListener(new TextView.OnEditorActionListener() {
-            @Override public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
-                if (actionId == EditorInfo.IME_ACTION_DONE
-                        || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
-                            && event.getAction() == KeyEvent.ACTION_DOWN)) {
-                    android.widget.Button positive =
-                            dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-                    if (positive != null) positive.performClick();
-                    return true;
-                }
-                return false;
-            }
-        });
-        // v1-tv4: keep the dialog usable with the keyboard open — the
-        // on-screen keyboard used to COVER the GUEST/CONNECT buttons
-        // (photo 8328). Anchor the dialog to the top of the screen and
-        // let the window pan, so the buttons stay above the keyboard.
-        android.view.Window win = dialog.getWindow();
-        if (win != null) {
-            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN);
-            WindowManager.LayoutParams lp = win.getAttributes();
-            lp.gravity = Gravity.TOP;
-            lp.y = (int) (24 * getResources().getDisplayMetrics().density);
-            win.setAttributes(lp);
-        }
+                });
     }
 
     protected void connectManual() {
@@ -195,14 +84,24 @@ abstract class SmbSetupCredsChunk extends SmbSetupSharesChunk {
             status.setText(R.string.smb_enter_host);
             return;
         }
+        // A manual CONNECT is the user answering with a login
+        // (or guest fields) themselves: clear any forget marker
+        // so the Browser shares/folder opens directly, with no
+        // sign-in page in between — as before.
+        DataWipe.clearForgotten(host);
         // v12: remember the login NOW (see the dialog CONNECT above).
-        // A wrong login is not poison: a later "denied" listing removes
-        // the saved entry and re-prompts (see showShares failure path).
+        // A wrong login is not poison: a later "denied" listing
+        // re-prompts in BrowserActivity (its failure path).
         pendingUser = user;
         pendingPass = pass;
         android.widget.CheckBox remember = findViewById(R.id.cbRememberPass);
         if (remember != null) SessionLogins.setRemember(host, remember.isChecked());
-        if (!user.isEmpty()) {
+        // Never persist an empty-password login pre-verification:
+        // after a forget it resurrected the "Saved login" marker
+        // and the keystore supplied the real password silently.
+        // This only skips the SAVE — the connect below still
+        // opens shares/folder directly with what was typed.
+        if (!user.isEmpty() && !pass.isEmpty()) {
             new Prefs(this).saveServer(host, share, user, pass);
             refreshSavedHosts();
         }
@@ -211,11 +110,12 @@ abstract class SmbSetupCredsChunk extends SmbSetupSharesChunk {
 
     protected void openShare(String host, String share, String user, String pass) {
         // v5: do NOT save credentials here — they are unverified at
-        // this point (manual CONNECT or a tapped share row). A failed
-        // attempt must not poison the saved set, or later taps skip
-        // the sign-in prompt and silently try the wrong password.
-        // Credentials are saved only after a successful share listing
-        // (showShares) or a successful folder listing (BrowserActivity).
+        // this point (manual CONNECT, a saved-login tap, or the
+        // sign-in dialog, whose callers save before calling). A
+        // failed attempt must not poison the saved set, or later
+        // taps skip the sign-in prompt and silently try the wrong
+        // password. Credentials are saved by those callers and
+        // after a successful share/folder listing (BrowserActivity).
         // Blank share (auto-detect): smb://host/ is the server root —
         // BrowserActivity lists its shares, it never opens an empty folder.
         String uri = "smb://" + host + "/" + (share == null ? "" : share);

@@ -136,16 +136,13 @@ abstract class PlayerReturnChunk extends PlayerPanelChunk {
     }
 
     protected void showControls() {
-        boolean wasVisible = controlsVisible;
         controlsVisible = true;
-        if (controlsBar != null) controlsBar.setVisibility(View.VISIBLE);
-        if (topBar != null) topBar.setVisibility(View.VISIBLE);
-        if (centerControls != null) centerControls.setVisibility(View.VISIBLE);
-        // 6.0.0 polish: gentle fade-in only on the hidden->shown
-        // edge (alpha only, 160 ms, no layout work — low-RAM safe).
-        if (!wasVisible) {
-            fadeIn(controlsBar); fadeIn(topBar); fadeIn(centerControls);
-        }
+        // Progress work is skipped while hidden; catch up now
+        // so bar/labels are never stale on appearance.
+        updateProgressUi();
+        fadeControlsIn(controlsBar);
+        fadeControlsIn(topBar);
+        fadeControlsIn(centerControls);
         hideSystemUi(); // system bars stay hidden even with controls up
         pokeControls();
         // TV: when the controls appear, focus must land somewhere — if no
@@ -155,33 +152,38 @@ abstract class PlayerReturnChunk extends PlayerPanelChunk {
         }
     }
 
-    private static void fadeIn(View v) {
+    /** Properly animated controls (phone 7.0.0): 180 ms
+     *  hardware fade in/out, alpha only, no layout work.
+     *  Mid-fade show cancels and restores alpha, so controls
+     *  can never end invisible-but-visible; D-pad focus
+     *  landing in showControls is unchanged. */
+    private void fadeControlsIn(View v) {
         if (v == null) return;
+        boolean wasGone = v.getVisibility() != View.VISIBLE;
         v.animate().cancel();
-        v.setAlpha(0f);
-        v.animate().alpha(1f).setDuration(160).start();
+        v.setVisibility(View.VISIBLE);
+        if (wasGone) {
+            v.setAlpha(0f);
+            v.animate().alpha(1f).setDuration(180).start();
+        } else v.setAlpha(1f);
+    }
+    private void fadeControlsOut(final View v) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return;
+        v.animate().cancel();
+        v.animate().alpha(0f).setDuration(180)
+                .withEndAction(() -> {
+                    if (!controlsVisible) v.setVisibility(View.GONE);
+                    v.setAlpha(1f);
+                }).start();
     }
 
     protected void hideControls() {
         controlsVisible = false;
         handler.removeCallbacks(hideControlsRunnable);
-        // 6.0.0 polish: fade out, then GONE. If showControls runs
-        // mid-fade it cancels the animator and restores alpha, so
-        // controls can never end up invisible-but-visible.
-        fadeOutGone(controlsBar); fadeOutGone(topBar); fadeOutGone(centerControls);
+        fadeControlsOut(controlsBar);
+        fadeControlsOut(topBar);
+        fadeControlsOut(centerControls);
         hideSystemUi();
-    }
-
-    private void fadeOutGone(final View v) {
-        if (v == null || v.getVisibility() != View.VISIBLE) return;
-        v.animate().cancel();
-        v.animate().alpha(0f).setDuration(160)
-                .withEndAction(new Runnable() {
-                    @Override public void run() {
-                        if (!controlsVisible) v.setVisibility(View.GONE);
-                        v.setAlpha(1f);
-                    }
-                }).start();
     }
 
     protected void toggleControls() {
@@ -329,6 +331,27 @@ abstract class PlayerReturnChunk extends PlayerPanelChunk {
     // Continue watching card. Background saving (resume, last
     // played, up next, watched) always happens, toggle or not.
     protected boolean finalSaveDone = false;
+
+    /** 30 s autosave off main (phone 7.0.0): history JSON +
+     *  prefs on main caused a periodic playback hitch.
+     *  Position/key captured here; finishing saves stay
+     *  synchronous in savePosition(). HistoryStore writes
+     *  are synchronized internally (same store the sync
+     *  path uses). */
+    protected void savePositionAsync() {
+        if (player == null || historyKey == null || history == null) return;
+        try {
+            final long t = (backgroundPaused && returnPositionMs >= 0)
+                    ? returnPositionMs : player.getTime();
+            final long len = player.getLength();
+            final String key = historyKey;
+            final HistoryStore h = history;
+            new Thread(() -> {
+                try { h.savePosition(key, t, len); }
+                catch (Exception ignored) {}
+            }, "nex-autosave").start();
+        } catch (Exception ignored) {}
+    }
 
     protected void savePosition() {
         if (player != null && historyKey != null) {
@@ -511,6 +534,8 @@ abstract class PlayerReturnChunk extends PlayerPanelChunk {
             try {
                 if (videoLayout != null && !player.getVLCVout().areViewsAttached()) {
                     player.attachViews(videoLayout, null, true, false);
+                    // Fresh views: deduped apply must re-run.
+                    invalidateAspectApply();
                 }
                 // Aspect layout + native mode, native last and
                 // re-asserted after surface callbacks (see

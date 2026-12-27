@@ -68,7 +68,12 @@ abstract class SmbNamesChunk extends SmbScanChunk {
             } catch (Exception ignored) {}
         }
         if (name == null || name.isEmpty()) name = ip;
-        NAME_CACHE.put(ip, name);
+        // Bounded like the other session caches: scans across
+        // many networks must not grow this for the process life.
+        synchronized (NAME_CACHE) {
+            if (NAME_CACHE.size() > 512) NAME_CACHE.clear();
+            NAME_CACHE.put(ip, name);
+        }
         return name;
     }
 
@@ -85,7 +90,10 @@ abstract class SmbNamesChunk extends SmbScanChunk {
             } catch (Exception ignored) {}
         }
         if (name == null || name.isEmpty()) name = host;
-        NAME_CACHE.put(host, name);
+        synchronized (NAME_CACHE) {
+            if (NAME_CACHE.size() > 512) NAME_CACHE.clear();
+            NAME_CACHE.put(host, name);
+        }
         return name;
     }
 

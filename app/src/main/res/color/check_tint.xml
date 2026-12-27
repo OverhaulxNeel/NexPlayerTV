@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Checkbox glyph: accent when checked, off-grey/sage when not,
+     in White, Dark and Dimm (nex* attrs, never a fixed blue). -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_checked="true" android:color="?attr/nexAccentFg"/>
+    <item android:color="?attr/nexOff"/>
+</selector>

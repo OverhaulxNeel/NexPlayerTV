@@ -64,6 +64,21 @@ public class SmbClient  extends SmbUriChunk {
                 ctx == null ? null : ctx.getApplicationContext());
     }
 
+    /** 5.3: a computer name's IPv4 address (NetBIOS through jcifs,
+     *  then DNS), or null. Network: off the main thread only. */
+    String ipv4ForName(String name) {
+        String ip = resolveNameToIp(name);
+        if (ip != null && ip.indexOf(':') < 0) return ip;
+        try {
+            for (java.net.InetAddress a : java.net.InetAddress.getAllByName(name)) {
+                if (a instanceof java.net.Inet4Address) return a.getHostAddress();
+            }
+        } catch (Exception ignored) {
+            // unknown name
+        }
+        return null;
+    }
+
     protected static boolean readPreferSmb1(Context ctx) {
         try { return new Prefs(ctx).preferSmb1(); } catch (Exception e) { return false; }
     }
@@ -180,8 +195,10 @@ public class SmbClient  extends SmbUriChunk {
 
     protected SmbClient(boolean preferSmb1, String signingMode, Context appCtx) {
         super(preferSmb1, signingMode, appCtx);
-        final Properties props = defaultProperties(preferSmb1,
-                SmbSigning.jcifsSigned(this.signingMode));
+        // 5.3: libVLC can't look up Windows computer names; the
+        // resolver asks jcifs (NetBIOS), then DNS (SmbHostResolver).
+        SmbHostResolver.lookup = this::ipv4ForName;
+        final boolean browseSigning = SmbSigning.jcifsSigned(this.signingMode);
         NexLog.note("smb signing mode=" + this.signingMode
                 + " (" + SmbSigning.label(this.signingMode) + ")"
                 + " jcifsBrowseSigning=" + SmbSigning.jcifsSigned(this.signingMode)
@@ -217,7 +234,7 @@ public class SmbClient  extends SmbUriChunk {
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    buildContextInBackground(props);
+                    buildContextInBackground(browseSigning);
                 } finally {
                     contextReady.countDown();
                 }
@@ -231,12 +248,94 @@ public class SmbClient  extends SmbUriChunk {
      *  background worker thread started by the constructor. Never
      *  call this on the UI thread — it performs a network lookup
      *  (InetAddress.getLocalHost()) that Android refuses there. */
-    protected void buildContextInBackground(Properties p) {
+    protected void buildContextInBackground(boolean signing) {
+        synchronized (contextLock) {
+            CIFSContext c = buildContext(signing);
+            baseCtx = c;
+            baseSigning = signing;
+            baseSigningKnown = true;
+            baseGeneration++;
+        }
+    }
+
+    /** Rebuild the base context when the persisted signing mode's
+     *  browse decision no longer matches the live context, so a
+     *  Settings change applies to the next JCIFS operation even
+     *  from a Browser/Setup/Thumbnail client built before it.
+     *  The old context is deliberately not closed: in-flight
+     *  SmbFiles/streams may hold contexts derived from it, and a
+     *  toggle is rare. Upgrade-to-signed rebuild failure fails
+     *  closed (null) instead of silently staying unsigned;
+     *  downgrade failure keeps the signed context (safe side). */
+    @Override protected CIFSContext refreshBaseContext() {
+        if (appCtx == null) return baseCtx;
+        boolean desired = SmbSigning.jcifsSigned(refreshSigningMode());
+        // Consistent snapshot: without the generation re-check a
+        // concurrent swap could pair the new baseSigning with the
+        // old context and hand out the wrong signing once.
+        long gen = baseGeneration;
+        boolean known = baseSigningKnown;
+        boolean signing = baseSigning;
+        CIFSContext cur = baseCtx;
+        if (known && desired == signing && gen == baseGeneration) return cur;
+        boolean main = android.os.Looper.myLooper()
+                == android.os.Looper.getMainLooper();
+        if (main || contextReady.getCount() > 0) {
+            // Never construct (or block on the initial build lock)
+            // on the UI thread / before the initial build settles.
+            // Fail closed on an upgrade; the next background op
+            // rebuilds properly. Downgrade keeps signed context.
+            return desired && !signing ? null : cur;
+        }
+        synchronized (contextLock) {
+            desired = SmbSigning.jcifsSigned(refreshSigningMode());
+            cur = baseCtx;
+            if (baseSigningKnown && desired == baseSigning) return cur;
+            long now = System.currentTimeMillis();
+            if (rebuildFailAt > 0 && rebuildFailDesired == desired
+                    && now - rebuildFailAt < 30_000) {
+                return desired && !baseSigning ? null : cur;
+            }
+            String oldSource = contextStartSource;
+            String oldError = contextStartError;
+            String oldSummary = contextStartSummary;
+            CIFSContext built = buildContext(desired);
+            if (built != null) {
+                if (retiredCtx != null) closeWorkerContext(retiredCtx);
+                retiredCtx = cur;
+                baseCtx = built;
+                baseSigning = desired;
+                baseSigningKnown = true;
+                baseGeneration++;
+                rebuildFailAt = 0;
+                contextStartError = "";
+                NexLog.note("smb signing base context rebuilt mode="
+                        + signingMode + " jcifsBrowseSigning=" + desired);
+                return built;
+            }
+            rebuildFailAt = now;
+            rebuildFailDesired = desired;
+            if (cur != null) {
+                // Live context retained: diagnostics must not claim
+                // it failed to start.
+                contextStartSource = oldSource;
+                contextStartError = oldError;
+                contextStartSummary = oldSummary;
+            }
+            if (desired && !baseSigning) return null;
+            return cur;
+        }
+    }
+
+    /** Full-then-minimal construction for one signing decision.
+     *  Caller holds contextLock. Sets the diagnostics fields. */
+    protected CIFSContext buildContext(boolean signing) {
         CIFSContext c = null;
         StringBuilder startErr = new StringBuilder();
         StringBuilder startSum = new StringBuilder();
         try {
-            c = new BaseContext(new PropertyConfiguration(p));
+            c = new BaseContext(new PropertyConfiguration(
+                    defaultProperties(preferSmb1, signing)));
             contextStartSource = "full properties";
         } catch (Throwable th) {
             startErr.append("full properties: ").append(describeThrowable(th));
@@ -248,8 +347,7 @@ public class SmbClient  extends SmbUriChunk {
                 // Fallback keeps the same hardening + the same
                 // mode signing decision as the full set.
                 c = new BaseContext(new PropertyConfiguration(
-                        minimalProperties(preferSmb1,
-                                SmbSigning.jcifsSigned(signingMode))));
+                        minimalProperties(preferSmb1, signing)));
                 contextStartSource = "minimal properties";
             } catch (Throwable th) {
                 if (startErr.length() > 0) startErr.append("\n");
@@ -284,7 +382,7 @@ public class SmbClient  extends SmbUriChunk {
                 contextStartSource = "none";
             }
         }
-        baseCtx = c;
+        return c;
     }
 
     /** v1.7: first line of a multi-line error description — the

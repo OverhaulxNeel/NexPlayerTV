@@ -151,6 +151,7 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
         handler.removeCallbacks(trackSwitchResume);
         trackSwitching = false;
         if (playUri == null || playUri.isEmpty()) {
+            forceHidePortraitCover();
             showErrorDialog(getString(R.string.player_error_no_video));
             return false;
         }
@@ -159,9 +160,13 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
         pendingSeekTarget = -1;
         pendingSeekPreview = false;
         if (player != null) {
+            // Stop BEFORE detach on this synchronous rebuild:
+            // detaching first left native teardown probing EGL
+            // on a dead window (phone 7.0.0). onDestroy keeps
+            // detach-sync/stop-background (ANR safety).
             try { player.setEventListener(null); } catch (Exception ignored) {}
-            try { player.detachViews(); } catch (Exception ignored) {}
             try { player.stop(); } catch (Exception ignored) {}
+            try { player.detachViews(); } catch (Exception ignored) {}
             try { player.release(); } catch (Exception ignored) {}
             player = null;
         }
@@ -175,11 +180,23 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
         // error shown, with the ACTUAL exception message.
         libVLC = createLibVLC(forceV1);
         if (libVLC == null) {
+            forceHidePortraitCover();
             showErrorDialog(getString(R.string.player_error_engine,
                     libVlcError == null ? getString(R.string.player_error_unknown) : libVlcError));
             return false;
         }
-        player = new MediaPlayer(libVLC);
+        try {
+            player = new MediaPlayer(libVLC);
+        } catch (Exception e) {
+            NexLog.survived("create media player", e);
+            player = null;
+            forceHidePortraitCover();
+            showErrorDialog(getString(R.string.player_error_engine,
+                    e.getMessage() == null
+                            ? getString(R.string.player_error_unknown)
+                            : e.getMessage()));
+            return false;
+        }
         if (videoLayout != null) videoLayout.setKeepScreenOn(true);
         // attachViews(videoLayout, DisplayManager, subtitles, textureView).
         // The 2nd arg is a DisplayManager, NOT a subtitle view — VideoHelper
@@ -189,7 +206,18 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
         // exactly like stock VLC; (true, true) would be TextureView (GPU
         // composition) — do NOT use it. Do NOT add another surface or call
         // setSubtitlesView — that was the v6 redundant-surface bug.
-        player.attachViews(videoLayout, null, true, false);
+        try {
+            player.attachViews(videoLayout, null, true, false);
+        } catch (Exception e) {
+            NexLog.survived("attach video views", e);
+            forceHidePortraitCover();
+            showErrorDialog(getString(R.string.player_error_engine,
+                    e.getMessage() == null
+                            ? getString(R.string.player_error_unknown)
+                            : e.getMessage()));
+            return false;
+        }
+        invalidateAspectApply();
         observeVideoSurface();
         // Keep the user's aspect mode on a fresh player (new item,
         // SMB retry) instead of resetting to Fit; layout+native are
@@ -204,6 +232,9 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
             @Override public void onEvent(MediaPlayer.Event event) {
                 switch (event.type) {
                     case MediaPlayer.Event.Playing:
+                        // First real frames: held start cover may
+                        // lift; refresh-rate match runs once here.
+                        liftStartCoverOnPlaying();
                         // 4.1: the paused-seek preview plays for 0.2 s —
                         // keep showing Play, and keep the seek target.
                         if (seekPreview) break;
@@ -253,13 +284,36 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
                         } else if (pendingResumeMs > 3000) {
                             long t = -1;
                             try { t = player.getTime(); } catch (Exception ignored) {}
-                            // Started at ~0 despite :start-time: the
-                            // option was ignored for this source, so
-                            // seek once. A keyframe landing a few
-                            // seconds before the target is NOT this
-                            // (t would be well past 1.5 s) and is left
-                            // alone — no jitter re-seek.
-                            if (t >= 0 && t < 1500) safeSetTime(pendingResumeMs);
+                            // Started at ~0 despite :start-time.
+                            // First Playing read can be stale
+                            // (phone 7.0.0: duplicate resume seek
+                            // -> mediacodec no-reference-clock),
+                            // so re-check after 1.2 s and seek
+                            // only if still ~0 and user has not
+                            // seeked. Keyframe landing seconds
+                            // before target (t past 1.5 s) is
+                            // left alone — no jitter re-seek.
+                            if (t >= 0 && t < 1500) {
+                                final long resumeTarget = pendingResumeMs;
+                                final long seekStamp = lastSeekAtMs;
+                                final MediaPlayer resumePlayer = player;
+                                handler.postDelayed(new Runnable() {
+                                    @Override public void run() {
+                                        if (player == null
+                                                || player != resumePlayer
+                                                || backgrounded
+                                                || isFinishing()
+                                                || isDestroyed()
+                                                || lastSeekAtMs != seekStamp)
+                                            return;
+                                        long now = -1;
+                                        try { now = player.getTime(); }
+                                        catch (Exception ignored) {}
+                                        if (now >= 0 && now < 1500)
+                                            safeSetTime(resumeTarget);
+                                    }
+                                }, 1200);
+                            }
                         }
                         pendingResumeMs = 0;
                         // Unmute only now: exact tracks + position
@@ -360,22 +414,38 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
                             // Backgrounded: startPlayback defers this
                             // to a manual Play press (no surprise
                             // restart, no dialog in the background).
-                            startPlayback(forceSmb1, false);
+                            try {
+                                startPlayback(forceSmb1, false);
+                            } catch (Exception e) {
+                                NexLog.survived("start playback retry", e);
+                                forceHidePortraitCover();
+                                if (!backgrounded && !isFinishing()
+                                        && !isDestroyed()) {
+                                    showErrorDialog(getString(
+                                            R.string.player_error_playback));
+                                }
+                            }
                         } else if (backgrounded) {
+                            forceHidePortraitCover();
                             pendingErrorMessage = getString(R.string.player_error_playback);
                             backgroundPaused = true;
                             setPlayIcon(false);
                         } else {
+                            forceHidePortraitCover();
                             showErrorDialog(getString(R.string.player_error_playback));
                         }
                         break;
                     case MediaPlayer.Event.ESSelected:
                         // Track change can reset native placement /
-                        // surface size — re-apply the aspect mode.
+                        // surface size — invalidate the dedupe so
+                        // the native mode is really re-sent.
+                        invalidateAspectApply();
                         applyAspectLayout();
                         break;
+                    // PositionChanged dropped (phone 7.0.0):
+                    // TimeChanged/LengthChanged + 500 ms updater
+                    // already drive progress.
                     case MediaPlayer.Event.TimeChanged:
-                    case MediaPlayer.Event.PositionChanged:
                     case MediaPlayer.Event.LengthChanged:
                         // Keep the bar/labels honest between updater
                         // ticks (and right after a seek lands).
@@ -390,7 +460,18 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
         // PLUS the --smb-user/--smb-pwd options. Do NOT strip the
         // userinfo here any more.
         Uri mediaUri = toUri(playUri);
-        Media media = createMedia(mediaUri);
+        Media media;
+        try {
+            media = createMedia(mediaUri);
+        } catch (Exception e) {
+            NexLog.survived("create media", e);
+            media = null;
+        }
+        if (media == null) {
+            forceHidePortraitCover();
+            showErrorDialog(getString(R.string.player_error_playback));
+            return false;
+        }
         // v1.0 FINAL — per-media hardware decoding, exactly like VLC's
         // VLCOptions.setMediaOptions(): Full/Decoding ->
         // setHWDecoderEnabled(true, true); Disabled -> (false, false);
@@ -449,7 +530,15 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
             }
         }
         boolean muteForExactAudio = addTrackPreselectOptions(media);
-        player.setMedia(media);
+        try {
+            player.setMedia(media);
+        } catch (Exception e) {
+            NexLog.survived("set media", e);
+            try { media.release(); } catch (Exception ignored) {}
+            forceHidePortraitCover();
+            showErrorDialog(getString(R.string.player_error_playback));
+            return false;
+        }
         media.release();
         // A remembered audio pick can only be preselected by
         // LANGUAGE (exact track IDs/names exist only once playback
@@ -474,7 +563,14 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
                 startupMuted = false;
             }
         }
-        player.play();
+        try {
+            player.play();
+        } catch (Exception e) {
+            NexLog.survived("start playback", e);
+            forceHidePortraitCover();
+            showErrorDialog(getString(R.string.player_error_playback));
+            return false;
+        }
         return true;
     }
 

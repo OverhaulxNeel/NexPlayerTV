@@ -131,12 +131,11 @@ abstract class BrowserActionsChunk extends BrowserLifecycleChunk {
             String[] saved = new Prefs(this).credsFor(host);
             if (saved == null) { askCredentialsForServer(host); return; }
             new AlertDialog.Builder(this)
-                    .setTitle("Saved login")
-                    .setMessage("Saved login for " + host + ".")
-                    .setPositiveButton("Forget login", new DialogInterface.OnClickListener() {
+                    .setTitle(getString(R.string.v450_forget_title, host))
+                    .setMessage(getString(R.string.v450_forget_msg, host))
+                    .setPositiveButton(R.string.v450_forget_confirm, new DialogInterface.OnClickListener() {
                         @Override public void onClick(DialogInterface d, int which) {
-                            new Prefs(BrowserActionsChunk.this).removeServer(host);
-                            load();
+                            forgetServer(host);
                         }
                     })
                     .setNegativeButton("Sign in as different user", new DialogInterface.OnClickListener() {
@@ -163,6 +162,58 @@ abstract class BrowserActionsChunk extends BrowserLifecycleChunk {
         }
         selection.enterSelectionMode();
         selection.toggleSelection(item);
+    }
+
+    /** 4.5.0: forget a server completely (DataWipe.purgeHost).
+     *  In-memory browsing state for the host is dropped first and
+     *  the listing generation bumped, so a listing still in flight
+     *  can neither show its old folders/files nor re-save its
+     *  login on success; the saved login itself is gone from
+     *  Prefs synchronously (forgetLoginNow), so the next tap asks
+     *  instantly, once — no restart, no guest-first re-auth from
+     *  the libVLC keystore. Then the total wipe runs off the UI
+     *  thread and the server list reloads. */
+    protected void forgetServer(final String host) {
+        listingGen++;
+        loading = false;
+        shownListingKey = null;
+        credPromptShown = false;
+        guestFirstAttempt = false;
+        lastErrorDetails = null;
+        String normalized = DataWipe.normalizeHost(host);
+        if (normalized.equals(DataWipe.normalizeHost(sharesHost))
+                || normalized.equals(DataWipe.normalizeHost(currentUri))) {
+            smbUser = "";
+            smbPass = "";
+            if (adapter != null) adapter.setSmbCreds("", "");
+        }
+        if (pendingApkItem != null
+                && DataWipe.keyMatchesHosts(pendingApkItem.uri,
+                        java.util.Collections.singleton(normalized))) {
+            pendingApkItem = null;
+        }
+        if (playback != null && playback.returningFromPlayerUri != null
+                && DataWipe.keyMatchesHosts(playback.returningFromPlayerUri,
+                        java.util.Collections.singleton(normalized))) {
+            playback.returningFromPlayerUri = null;
+        }
+        if (selection != null) selection.purgeHost(normalized);
+        DataWipe.forgetLoginNow(this, host, null);
+        if (adapter != null) adapter.setItems(new ArrayList<MediaItem>());
+        Toast.makeText(this, getString(R.string.v450_forgotten_toast, host),
+                Toast.LENGTH_LONG).show();
+        load();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                DataWipe.purgeHost(BrowserActionsChunk.this, host);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (isFinishing() || isDestroyed()) return;
+                        updatePinButton();
+                    }
+                });
+            }
+        }).start();
     }
 
     /** v2.3-tv: the long-press options menu (TV only). Built

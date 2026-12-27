@@ -66,7 +66,6 @@ abstract class BrowserStateChunk extends AppCompatActivity {
     protected abstract void autoplayFirst(List<MediaItem> items);
     protected abstract void updateSortButtonLabel();
     protected abstract void bindSortButton();
-    protected abstract void askShareNameForServer(String host);
     protected abstract void askCredentialsForServer(String host);
     protected abstract void openAfterSignIn(String host);
     protected abstract void loadShares(String host);
@@ -178,9 +177,6 @@ abstract class BrowserStateChunk extends AppCompatActivity {
     String sharesHost = "";
     /** Only auto-prompt for credentials once per server, so a wrong password cannot loop dialogs. */
     boolean credPromptShown = false;
-    /** v2.5.4: same one-shot guard for the share-name dialog — a
-     *  failed listing offers it once per attempt, never in a loop. */
-    protected boolean sharePromptShown = false;
     /** v11: explicit "Sign in" action on the error screen (fix 1). */
     protected android.widget.Button btnSignIn;
     /** v13: "Details" button — shows the full diagnostics wall in a

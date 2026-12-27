@@ -94,6 +94,11 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
         // (closed in the finally below, after the streams).
         SmbjCopy srcSmbj = null;
         SmbjCopy dstSmbj = null;
+        // JCIFS fallback data path must use the COPY signing
+        // decision, not the browse-signed base context: Smart
+        // sequential copies were signed (slow), and a client
+        // built before an Off->On change copied unsigned.
+        jcifs.CIFSContext copyCtx = null;
         java.util.concurrent.atomic.AtomicLong lastReportAt =
                 new java.util.concurrent.atomic.AtomicLong(0);
         final String signingMode = copySigningMode(activity);
@@ -114,18 +119,32 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
                             + " maxWrite=" + probe.maxWriteSize());
                 }
             } catch (Exception e) {
-                Log.w("NexPlayer", "smbj unavailable, falling back to jcifs: " + e);
+                Log.w("NexPlayer", "smbj unavailable (mode=" + signingMode
+                        + "), falling back to jcifs copySigning="
+                        + SmbSigning.copySigned(signingMode) + ": " + e);
                 closeSmbjCopies(new SmbjCopy[]{srcSmbj});
                 closeSmbjCopies(new SmbjCopy[]{dstSmbj});
                 srcSmbj = null;
                 dstSmbj = null;
+            }
+            if ((src.isSmb || destIsSmb) && srcSmbj == null && dstSmbj == null) {
+                copyCtx = smb.newWorkerContext(signingMode);
+                if (copyCtx == null && (SmbSigning.copySigned(signingMode)
+                        || !smb.jcifsStarted()
+                        || smb.baseSigning() != SmbSigning.copySigned(signingMode))) {
+                    // Sign On must not silently copy unsigned on
+                    // the shared base context.
+                    throw new java.io.IOException(
+                            "signed JCIFS copy context unavailable");
+                }
             }
             if (src.isSmb) {
                 in = srcSmbj != null
                         ? srcSmbj.openInputStream(
                                 SmbjCopy.split(SmbClient.stripCredentials(
                                         SmbClient.decodeSmbPath(src.uri)))[2])
-                        : smb.openFile(src.uri, srcCreds.user, srcCreds.pass).getInputStream();
+                        : smb.openFileInContext(src.uri, srcCreds.user,
+                                srcCreds.pass, copyCtx).getInputStream();
             } else {
                 in = new FileInputStream(new File(src.uri));
             }
@@ -134,7 +153,8 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
                         ? dstSmbj.openOutputStream(
                                 SmbjCopy.split(SmbClient.stripCredentials(
                                         SmbClient.decodeSmbPath(destFileUri)))[2])
-                        : smb.openFile(destFileUri, destCreds.user, destCreds.pass).getOutputStream();
+                        : smb.openFileInContext(destFileUri, destCreds.user,
+                                destCreds.pass, copyCtx).getOutputStream();
             } else {
                 out = new FileOutputStream(new File(destFileUri));
             }
@@ -155,6 +175,7 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
             try { if (out != null) out.close(); } catch (Exception ignored) {}
             closeSmbjCopies(new SmbjCopy[]{srcSmbj});
             closeSmbjCopies(new SmbjCopy[]{dstSmbj});
+            SmbClient.closeWorkerContext(copyCtx);
         }
     }
 
@@ -187,14 +208,28 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
         // overwrite semantics are identical, including dropping a
         // longer stale tail. If this fails, fall back: the
         // sequential copy reports the real reason.
+        jcifs.CIFSContext truncateCtx = null;
         try {
             if (destIsSmb) {
-                smb.openFile(destFileUri, destCreds.user, destCreds.pass).getOutputStream().close();
+                // Destination creation is part of the copy, so it
+                // follows the copy signing decision too.
+                truncateCtx = smb.newWorkerContext(signingMode);
+                if (truncateCtx == null && (SmbSigning.copySigned(signingMode)
+                        || !smb.jcifsStarted()
+                        || smb.baseSigning() != SmbSigning.copySigned(signingMode))) {
+                    // Probe before truncate: never truncate dest then
+                    // discover the copy context cannot be built.
+                    return PARALLEL_FALLBACK;
+                }
+                smb.openFileInContext(destFileUri, destCreds.user,
+                        destCreds.pass, truncateCtx).getOutputStream().close();
             } else {
                 new java.io.FileOutputStream(new File(destFileUri)).close();
             }
         } catch (Exception e) {
             return PARALLEL_FALLBACK;
+        } finally {
+            SmbClient.closeWorkerContext(truncateCtx);
         }
         // v3.5.1-phone — probe the SMBJ engine FIRST (one
         // connection per SMB side), because the worker count and
@@ -219,7 +254,9 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
                         + " signing=" + probe.signingLabel()
                         + " maxWrite=" + probe.maxWriteSize());
             } catch (Exception e) {
-                Log.w("NexPlayer", "smbj unavailable, falling back to jcifs: " + e);
+                Log.w("NexPlayer", "smbj unavailable (mode=" + signingMode
+                        + "), falling back to jcifs copySigning="
+                        + SmbSigning.copySigned(signingMode) + ": " + e);
                 useSmbj = false;
             } finally {
                 closeSmbjCopies(new SmbjCopy[]{srcProbe});
@@ -271,7 +308,20 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
             }
             for (int i = 0; i < workers; i++) {
                 if ((src.isSmb || destIsSmb) && !useSmbj) {
-                    try { workerCtxs[i] = smb.newWorkerContext(); } catch (Exception ignored) {}
+                    try { workerCtxs[i] = smb.newWorkerContext(signingMode); }
+                    catch (Exception ignored) {}
+                    if (workerCtxs[i] == null
+                            && (SmbSigning.copySigned(signingMode)
+                                || !smb.jcifsStarted()
+                                || smb.baseSigning()
+                                    != SmbSigning.copySigned(signingMode))) {
+                        // Shared-context fallback would copy under
+                        // the browse decision (Smart: signed;
+                        // stale Off client in Sign On: unsigned).
+                        // Sequential retries one copy context.
+                        throw new java.io.IOException(
+                                "JCIFS copy worker context unavailable");
+                    }
                 }
                 srcIOs[i] = (useSmbj && src.isSmb)
                         ? openSmbjChunkIO(src.uri, srcSmbj[i], false)

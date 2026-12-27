@@ -136,11 +136,17 @@ abstract class SmbUriChunk extends SmbFilesChunk {
      *  v3.4 (was static): the worker must use THIS client's
      *  preferSmb1 flag, not a fresh default. */
     public CIFSContext newWorkerContext() {
-        // Copy workers follow the CURRENT mode (re-read from
-        // Prefs): a mode change applies to the next copy even
-        // when this client predates it. Copy signing, not browse
-        // signing — Smart Signing copies unsigned.
-        boolean signing = SmbSigning.copySigned(refreshSigningMode());
+        return newWorkerContext(refreshSigningMode());
+    }
+
+    /** Worker context for one captured copy mode, so the JCIFS
+     *  fallback of a copy uses the same mode its SMBJ attempt
+     *  started under even if Settings changes mid-setup. Copy
+     *  signing, not browse signing — Smart copies unsigned. */
+    public CIFSContext newWorkerContext(String mode) {
+        // Do not mutate the shared signingMode field: parallel
+        // workers/browse refreshes race on it. Captured mode only.
+        boolean signing = SmbSigning.copySigned(SmbSigning.normalize(mode));
         CIFSContext c = null;
         try {
             c = new BaseContext(new PropertyConfiguration(
@@ -240,6 +246,41 @@ abstract class SmbUriChunk extends SmbFilesChunk {
         if (!clean.startsWith("smb://")) return clean;
         return "smb://" + encodeUserinfo(user) + ":" + encodeUserinfo(pass == null ? "" : pass)
                 + "@" + clean.substring("smb://".length());
+    }
+
+
+
+    /** Per-media credential options for a BARE smb:// URI
+     *  (libVLC 3.7.8, 26 Dec 2026): ":smb-user="/"smb-pwd=" are
+     *  registered options in the shipped libvlc.so (verified by
+     *  strings on the built APK) and vlc_credential_get reads
+     *  them before raising the login dialog — the same option
+     *  names CastVlcEngine already passes per-media. Browse and
+     *  metadata parses use these instead of password-in-URI
+     *  userinfo, which 3.7.8 logs as "Password in a URI is
+     *  DEPRECATED" on every open (device log 26 Dec: twice per
+     *  preparsed episode) and which also forced a guest
+     *  STATUS_ACCESS_DENIED tree-connect before the dialog was
+     *  answered. Values are raw, never URL-encoded (an option
+     *  value is not a URI), so '@' usernames and ':'/'%'
+     *  passwords need no special case here. Empty user (guest)
+     *  yields no options. The native dialog remains the
+     *  fallback in VlcSmb if an option is ever ignored, so this
+     *  can only remove the denied probe, never the login path.
+     *  Playback URIs still come from playUri above — that
+     *  contract belongs to the player half. */
+    public static java.util.List<String> smbCredentialOptions(String user, String pass) {
+        java.util.List<String> out = new java.util.ArrayList<>(2);
+        if (user == null || user.isEmpty()) return out;
+        // An option value must stay one line: a login containing
+        // a newline falls back to the dialog path (no options),
+        // never a split/injected option string.
+        if (user.indexOf('\n') >= 0 || user.indexOf('\r') >= 0
+                || (pass != null && (pass.indexOf('\n') >= 0
+                        || pass.indexOf('\r') >= 0))) return out;
+        out.add(":smb-user=" + user);
+        out.add(":smb-pwd=" + (pass == null ? "" : pass));
+        return out;
     }
 
 

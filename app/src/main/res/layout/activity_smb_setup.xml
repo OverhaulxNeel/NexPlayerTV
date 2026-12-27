@@ -34,60 +34,59 @@
             android:id="@+id/serverList"
             android:layout_width="match_parent" android:layout_height="220dp"
             android:layout_marginTop="12dp"/>
-        <!-- v11 fix 1: explicit "Sign in" action — shown after a failed
-             share listing that needs credentials, so the user can retry
-             even if the sign-in dialog was dismissed. -->
-        <!-- v1-tv6 (Bug 1): the key glyph used to be a drawableStart —
-             pinned to the button's start edge while the text centred, so
-             a wide button showed a big empty gap between icon and text
-             (photo 8343). The icon is now part of the centred text
-             itself (TvUtil.setKeyIconText, shared code) — one centred
-             unit, icon right next to "SIGN IN". drawableStart removed.
-             Shadow kill: no framework elevation shadow on this button. -->
-        <Button android:id="@+id/btnSignIn"
-            android:layout_width="match_parent" android:layout_height="52dp"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/btn_primary"
-            android:text="Sign in"
-            android:stateListAnimator="@null"
-            android:elevation="0dp"
-            android:outlineProvider="none"
-            android:textColor="#FFFFFF"
-            android:textSize="16sp" android:textStyle="bold"
-            android:visibility="gone"/>
-        <!-- v13: "Details" — full diagnostics in a dialog (with Copy)
-             instead of a wall of text in the status line. -->
-        <Button android:id="@+id/btnDetails"
-            android:layout_width="match_parent" android:layout_height="48dp"
-            android:layout_marginTop="12dp"
-            android:background="@drawable/card_bg"
-            android:text="Details"
-            android:textColor="@color/nex_blue"
-            android:textSize="15sp" android:textStyle="bold"
-            android:visibility="gone"/>
+        <!-- Login alone opens the server root in BrowserActivity
+             (VLC lists shares): no Sign in/Details share page. -->
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
             android:text="@string/smb_manual" android:textSize="16sp" android:textStyle="bold"
             android:textColor="@color/nex_text"/>
         <EditText android:id="@+id/etHost"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_width="match_parent" android:layout_height="64dp"
             android:layout_marginTop="8dp" android:hint="@string/smb_host_hint"
             android:inputType="textUri"/>
         <EditText android:id="@+id/etShare"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_width="match_parent" android:layout_height="64dp"
             android:layout_marginTop="8dp" android:hint="@string/smb_share_hint"
             android:inputType="text"/>
         <EditText android:id="@+id/etUser"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_width="match_parent" android:layout_height="64dp"
             android:layout_marginTop="8dp" android:hint="@string/smb_user_hint"
             android:inputType="text"/>
-        <EditText android:id="@+id/etPass"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="8dp" android:hint="@string/smb_pass_hint"
-            android:inputType="textPassword"/>
+        <FrameLayout android:layout_width="match_parent"
+            android:layout_height="64dp" android:layout_marginTop="8dp">
+            <EditText android:id="@+id/etPass"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+             android:hint="@string/smb_pass_hint"
+            android:inputType="textPassword"
+            android:paddingStart="16dp" android:paddingEnd="80dp"
+            android:gravity="center_vertical" android:singleLine="true" android:maxLines="1"
+            android:nextFocusRight="@+id/btnShowPass" android:nextFocusDown="@+id/cbRememberPass"/>
+            <!-- Show/Hide inside the password field, D-pad focusable
+                 (Right from the field); focus ring set in code
+                 (DialogInputs.wirePasswordToggle). -->
+            <TextView android:id="@+id/btnShowPass"
+                android:layout_width="wrap_content" android:layout_height="48dp"
+                android:minWidth="64dp"
+                android:layout_gravity="end|center_vertical"
+                android:layout_marginEnd="8dp"
+                android:gravity="center" android:includeFontPadding="false"
+                android:paddingStart="14dp" android:paddingEnd="14dp"
+                android:text="@string/smb_show" android:textSize="15sp"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="?attr/nexAccentInk"
+                android:clickable="true" android:focusable="true"
+                android:nextFocusLeft="@+id/etPass"
+                android:nextFocusDown="@+id/cbRememberPass"
+                android:contentDescription="@string/smb_show_password"/>
+        </FrameLayout>
         <CheckBox android:id="@+id/cbRememberPass"
-            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="56dp" android:gravity="center_vertical"
             android:layout_marginTop="8dp" android:checked="true"
+            android:focusable="true" android:textSize="17sp"
+            android:background="@drawable/ripple_r12"
+            android:buttonTint="@color/check_tint"
             android:text="@string/smb_remember_password"/>
         <Button android:id="@+id/btnConnect"
             android:layout_width="match_parent" android:layout_height="52dp"

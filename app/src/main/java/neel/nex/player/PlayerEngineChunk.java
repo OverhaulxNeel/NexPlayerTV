@@ -113,7 +113,17 @@ import java.util.ArrayList;
 /** Chunk of PlayerActivity — split for size only; behavior identical to the
  *  original single file. See PlayerActivity for the assembled class. */
 abstract class PlayerEngineChunk extends PlayerStateChunk {
+    // Cached (phone 7.0.0): /proc + sysfs IO on every start
+    // for a value that cannot change while the process lives.
+    private static volatile int deblockingCached = -1;
     protected static int deblockingValue() {
+        int cached = deblockingCached;
+        if (cached >= 0) return cached;
+        int v = deblockingValueUncached();
+        deblockingCached = v;
+        return v;
+    }
+    private static int deblockingValueUncached() {
         try {
             String cpuinfo = "";
             try {

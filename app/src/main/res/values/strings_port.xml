@@ -93,7 +93,7 @@
 <string name="about_updates">Check for updates</string>
 <string name="about_licenses">Open-source licenses</string>
 <string name="about_log">Debug log</string>
-<string name="about_licenses_text">libVLC 3.6.5 — VideoLAN, LGPL 2.1 or later\njcifs-ng 2.1.10 — LGPL 2.1\nSMBJ 0.14.0 — Apache License 2.0\nAndroidX (AppCompat, RecyclerView, Core, Media, Security) — Apache License 2.0\nRoboto — Apache License 2.0</string>
+<string name="about_licenses_text">libVLC 3.7.8 — VideoLAN, LGPL 2.1 or later\njcifs-ng 2.1.10 — LGPL 2.1\nSMBJ 0.14.0 — Apache License 2.0\nAndroidX (AppCompat, RecyclerView, Core, Media, Security) — Apache License 2.0\nRoboto — Apache License 2.0</string>
 <string name="about_log_none">No debug log yet. Turn on Settings › Advanced › Verbose / debug logs, play a video, then save it from here.</string>
 <string name="about_log_warn">The debug log can contain server addresses and network logins. Saved copies are redacted; still only share them with someone you trust.</string>
 <string name="about_log_share">Share</string>
@@ -224,6 +224,9 @@
 <string name="perm_skip_go_home">Go to Home</string>
 <string name="perm_skip_stay">Stay here</string>
 <string name="smb_show_password">Show password</string>
+<string name="smb_hide_password">Hide password</string>
+<string name="smb_show">Show</string>
+<string name="smb_hide">Hide</string>
 <string name="smb_password_hint_case">Type it exactly — passwords are case-sensitive.</string>
 <string name="smb_sign_in_title">Sign in to %1$s</string>
 <string name="smb_sign_in_msg">This server needs a username and password.</string>

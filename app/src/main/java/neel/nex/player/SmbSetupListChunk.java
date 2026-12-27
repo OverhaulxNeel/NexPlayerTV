@@ -14,7 +14,7 @@ import java.util.Set;
 
 /**
  * SMB User Mode setup: auto-scan the network for SMB servers, tap a server
- * to see its shares, tap a share to open it.
+ * to open its root in BrowserActivity, where VLC lists its shares.
  * Manual entry is always available (prefilled with the author's router the router's address).
  * Saved servers are remembered in Prefs.
  *
@@ -23,11 +23,12 @@ import java.util.Set;
  *  username — e.g. an entry saved by a Guest tap or a manual CONNECT with
  *  blank fields. onRowClick treated that non-null result as "we have
  *  credentials" and listed shares as guest, the router rejected it, and
- *  showShares() only wrote "Access denied" into the status line with no
- *  way to retry. Now: an empty username is NOT a saved credential (see
- *  Prefs.credsFor), tapping a server with no real saved login ALWAYS
- *  shows the username/password dialog FIRST, a failed listing offers
- *  the dialog again with Cancel, and saved entries are deduped by host
+ *  the old setup share page only wrote "Access denied" into the status
+ *  line with no way to retry. Now: an empty username is NOT a saved
+ *  credential (see Prefs.credsFor), tapping a server with no real saved
+ *  login ALWAYS shows the username/password dialog FIRST (its Guest
+ *  button is the guest path — no guest-first probe), a failed Browser
+ *  listing offers the dialog again, and saved entries are deduped by host
  *  (Prefs.saveServer) so a stale empty entry can never shadow real creds.
  */
 /** Chunk of SmbSetupActivity — split for size only; behavior identical to the
@@ -39,7 +40,7 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
     @Override protected void onResume() {
         super.onResume();
         // 4.5.0: forgotten while in the back stack? Drop the stale
-        // login/shares and return to the server list.
+        // pending login; the server list is already showing.
         if (currentHost != null
                 && DataWipe.hostPurgedAfter(currentHost, credGen)) {
             credGen = DataWipe.generation();
@@ -47,12 +48,6 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
             currentHost = null;
             pendingUser = "";
             pendingPass = "";
-            shareRows.clear();
-            shareAdapter.notifyDataSetChanged();
-            showingShares = false;
-            level = LEVEL_SERVERS;
-            list.setAdapter(adapter);
-            if (btnSignIn != null) btnSignIn.setVisibility(View.GONE);
             refreshSavedHosts();
         }
         // v13: the manual form was only pre-filled in onCreate — after
@@ -121,16 +116,21 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
     }
 
     /** 4.5.0: forget a server completely (DataWipe.purgeHost).
-     *  In-memory state for the host is dropped first (row, shares,
+     *  In-memory state for the host is dropped first (row,
      *  pending login, manual-form fields) and the generation
-     *  bumped so in-flight scan/listing results are discarded;
-     *  then the wipe runs off the UI thread. A fresh scan can
-     *  still rediscover the server live — that is discovery, not
-     *  cached data — but tapping it asks/guest-tries fresh. */
+     *  bumped so in-flight scan results are discarded; then the
+     *  wipe runs off the UI thread. A fresh scan can still
+     *  rediscover the server live — that is discovery, not
+     *  cached data — but tapping it asks for a login fresh. */
     protected void forgetServer(final SmbClient.SmbServer server) {
         listingGen++;
         stopScanFeedback();
         final String host = server.address;
+        // Instant: the saved login is gone from Prefs before this
+        // method returns, so this page (and any rescan/manual
+        // CONNECT) knows now — no restart, no waiting for the
+        // background total wipe below.
+        DataWipe.forgetLoginNow(this, host, server.name);
         String normalized = DataWipe.normalizeHost(host);
         java.util.Iterator<SmbClient.SmbServer> it = foundServers.iterator();
         while (it.hasNext()) {
@@ -145,31 +145,46 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
             currentHost = null;
             pendingUser = "";
             pendingPass = "";
-            shareRows.clear();
-            shareAdapter.notifyDataSetChanged();
-            showingShares = false;
-            level = LEVEL_SERVERS;
-            list.setAdapter(adapter);
-            if (btnSignIn != null) btnSignIn.setVisibility(View.GONE);
         }
-        credPromptShown = false;
-        guestFirstAttempt = false;
-        sharePromptShown = false;
-        lastErrorDetails = null;
-        if (btnDetails != null) btnDetails.setVisibility(View.GONE);
-        // Manual form: never leave the forgotten host/login typed.
+        // Manual form: never leave the forgotten host/login typed,
+        // whether it was typed as the address or the server name.
         EditText etHost = findViewById(R.id.etHost);
-        if (etHost != null && normalized.equals(
-                DataWipe.normalizeHost(etHost.getText().toString()))) {
+        String typed = etHost == null ? ""
+                : DataWipe.normalizeHost(etHost.getText().toString());
+        if (etHost != null && (normalized.equals(typed)
+                || DataWipe.normalizeHost(server.name).equals(typed))) {
             etHost.setText("");
             EditText etShare = findViewById(R.id.etShare);
             EditText etUser = findViewById(R.id.etUser);
             EditText etPass = findViewById(R.id.etPass);
             if (etShare != null) etShare.setText("");
             if (etUser != null) etUser.setText("");
-            if (etPass != null) etPass.setText("");
+            if (etPass != null) {
+                etPass.setText("");
+                // Clear the "password saved" placeholder too — it
+                // otherwise survives the forget on this page.
+                etPass.setHint(R.string.smb_pass_hint);
+                // And re-mask: a Show left on would expose the next
+                // password typed into the cleared field.
+                DialogInputs.resetPasswordToggle(
+                        findViewById(R.id.btnShowPass), etPass);
+            }
+            android.widget.CheckBox remember =
+                    findViewById(R.id.cbRememberPass);
+            if (remember != null) remember.setChecked(true);
         }
-        adapter.notifyDataSetChanged();
+        // Instant refresh of the add-server page: row, saved-login
+        // marker and status all update in this frame. The wipe
+        // below only deletes the remaining
+        // stored data; the page must not wait for it (or onResume).
+        // notifyDataSetChanged only — the adapter is set once in
+        // onCreate; re-setting it would reset scroll/TV focus.
+        // TV adapter has no removeSavedHosts: forgetLoginNow
+        // already dropped the login from Prefs, so re-reading
+        // the saved set drops the marker in this same frame.
+        refreshSavedHosts();
+        if (status != null) status.setText(getString(
+                R.string.v450_forgotten_status, server.name));
         new Thread(new Runnable() {
             @Override public void run() {
                 DataWipe.purgeHost(selfSmbSetupActivity(), host);
@@ -187,8 +202,6 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
 
     protected void scan() {
         final int gen = ++listingGen;
-        level = LEVEL_SERVERS;
-        showingShares = false;
         status.setText(R.string.smb_scanning);
         foundServers.clear();
         adapter.notifyDataSetChanged();
@@ -211,10 +224,6 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
                         // v3.4: the screen may have closed while the work ran.
                         if (isFinishing() || isDestroyed()) return;
                         if (gen != listingGen) return; // 4.5.0: superseded/forget
-                        // v11 fix 4: the user may have tapped a server
-                        // and be mid-flow on the SHARES level by now —
-                        // never yank the UI back to the server list.
-                        if (level != LEVEL_SERVERS || showingShares) return;
                         foundServers.clear();
                         foundServers.addAll(quick);
                         adapter.notifyDataSetChanged();
@@ -255,10 +264,6 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
                         // v3.4: the screen may have closed while the work ran.
                         if (isFinishing() || isDestroyed()) return;
                         if (gen != listingGen) { stopScanFeedback(); return; }
-                        // v11 fix 4: same guard as phase 1 — if the user
-                        // is on the shares level, update only the Prefs
-                        // cache (done above), never the visible list.
-                        if (level != LEVEL_SERVERS || showingShares) { stopScanFeedback(); return; }
                         stopScanFeedback();
                         foundServers.clear();
                         foundServers.addAll(found);

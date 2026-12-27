@@ -1,5 +1,22 @@
 # NexPlayerTV Changelog
 
+## 7.0.2 — 27 Dec 2026 (versionCode 69)
+
+- First play after an update no longer stalls 10-12 s rebuilding the font cache: prewarm is version-stamped and re-runs once per app version instead of trusting a stale cache's presence. [fixed]
+
+## 7.0.1 — 27 Dec 2026 (versionCode 68)
+
+- Smart-sign uploads no longer fluctuate: copies now hold wake + Wi-Fi low-latency locks like the phone build (copy engine was already identical). [fixed]
+
+## 7.0.0 — 27 Dec 2026 (versionCode 67)
+
+- libVLC 3.6.5 → 3.7.8 (both ABIs), AGP 8.13.0 / compileSdk 36; targetSdk 34, minSdk 24 kept. [changed]
+- Player: window-size sync, aspect dedupe/coalesce/post-seek defer, refresh-rate integer-multiple, duplicate resume seek removed, teardown/autosave off main, font prewarm, guarded native lifecycle. [fixed]
+- SMB: login-alone root (no share page/popups/guest-first), D-pad sign-in dialog with Show/Hide, forget-live, bare URI + credential options, signing live switch + copy signing captured once + commit persist. [fixed]
+- DLNA sub-entry private-IP validation + .apk refusal; sign-in dialog VAPT window guard. [fixed]
+- Dead code removed: ShareListAdapter, SimpleListAdapter, share-page/guest-probe remnants, hardcoded server prefill. [removed]
+- No modules, no icon picker on TV; DLNA/SMB1 off by default, media session and D-pad focus kept. [kept]
+
 ## 6.0.6 — 25 Dec 2026 (versionCode 66)
 
 - Dead code removed: one unused class and 31 audited unused drawables. [removed]

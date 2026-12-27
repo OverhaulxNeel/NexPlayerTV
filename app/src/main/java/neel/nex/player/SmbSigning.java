@@ -20,9 +20,14 @@ package neel.nex.player;
  * options are user/password/domain/force-v1), so playback
  * signing stays whatever the server requires; the modes above
  * govern every connection this app configures itself (JCIFS +
- * SMBJ). A mode change applies to the next connection/copy:
- * SMBJ and JCIFS copy workers read it fresh, a new SmbClient
- * reads it at construction.
+ * SMBJ). JCIFS signing is signingPreferred + ipcSigningEnforced
+ * (preferred, not a hard requirement if a server cannot sign),
+ * and Sign On SMBJ copy retries unsigned only when signed
+ * negotiation itself fails (logged UNSIGNED-fallback). A mode
+ * change applies to the next connection/copy: SMBJ and JCIFS
+ * copy workers read it fresh, and an existing SmbClient
+ * rebuilds its JCIFS base context on its next operation when
+ * the browse decision changed.
  */
 public final class SmbSigning {
     public static final String OFF = "off";

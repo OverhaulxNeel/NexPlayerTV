@@ -62,20 +62,30 @@ abstract class SmbScanChunk extends SmbStateChunk {
     protected abstract void discoverMdns(Context ctx, final Map<String, SmbServer> found);
     protected abstract String resolveName(String ip);
     protected abstract String resolveNameToIp(String name);
+    protected abstract CIFSContext refreshBaseContext();
     protected SmbScanChunk(boolean preferSmb1, String signingMode,
                       android.content.Context appCtx) {
         super(preferSmb1, signingMode, appCtx);
     }
     protected CIFSContext awaitContext() {
         CIFSContext c = baseCtx;
-        if (c != null) return c;
-        if (Looper.myLooper() == Looper.getMainLooper()) return null;
-        try {
-            contextReady.await(CONTEXT_WAIT_MS, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        if (c == null && contextReady.getCount() > 0) {
+            if (Looper.myLooper() == Looper.getMainLooper()) return null;
+            try {
+                contextReady.await(CONTEXT_WAIT_MS, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
-        return baseCtx;
+        // Still building after the bounded wait: stay bounded.
+        // Refreshing would block on contextLock behind the stuck
+        // initial build, turning a 10 s wait into a hang.
+        if (baseCtx == null && contextReady.getCount() > 0) return null;
+        // Next-connection semantics: if the signing mode changed
+        // since this client was built, rebuild the base context
+        // before handing it out (no-op when unchanged / no ctx).
+        if (appCtx == null) return baseCtx;
+        return refreshBaseContext();
     }
 
     protected CIFSContext ctxFor(String user, String pass) {

@@ -182,6 +182,12 @@ abstract class BrowserLifecycleChunk extends BrowserStateChunk {
                 smbPass = "";
                 syncAdapterCreds();
             }
+            // Forgotten while in the back stack: the reload below
+            // must ask (loadShares wasForgotten gate), never
+            // guest-first re-auth with the forgotten login.
+            credPromptShown = false;
+            guestFirstAttempt = false;
+            shownListingKey = null;
             load();
         } else {
             // Refresh badges (watched/resume) after coming back from the player.

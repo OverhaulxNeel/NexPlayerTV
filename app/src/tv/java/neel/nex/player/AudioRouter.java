@@ -22,7 +22,7 @@ public final class AudioRouter {
             boolean forceV1, String domain) {
         Intent i = new Intent(activity, TvAudioPlayerActivity.class);
         i.putExtra(TvAudioPlayerActivity.EXTRA_URI,
-                item.isSmb ? SmbClient.playUri(item.uri, smbUser, smbPass) : item.uri);
+                item.isSmb ? SmbClient.stripCredentials(item.uri) : item.uri);
         i.putExtra(TvAudioPlayerActivity.EXTRA_TITLE, item.name);
         i.putStringArrayListExtra(TvAudioPlayerActivity.EXTRA_QUEUE_URIS, queueUris);
         i.putStringArrayListExtra(TvAudioPlayerActivity.EXTRA_QUEUE_TITLES, queueTitles);

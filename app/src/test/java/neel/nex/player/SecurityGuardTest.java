@@ -162,7 +162,7 @@ public class SecurityGuardTest {
                 "\"jcifs.smb.client.signingPreferred\", \"false\""));
         assertTrue(client.contains("SmbSigning.jcifsSigned(this.signingMode)"));
         String uri = read("src/main/java/neel/nex/player/SmbUriChunk.java");
-        assertTrue(uri.contains("SmbSigning.copySigned(refreshSigningMode())"));
+        assertTrue(uri.contains("SmbSigning.copySigned(SmbSigning.normalize(mode))"));
     }
 
     @Test public void signingModeMatrix() {

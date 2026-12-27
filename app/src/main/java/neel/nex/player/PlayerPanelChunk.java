@@ -243,6 +243,7 @@ abstract class PlayerPanelChunk extends PlayerLockChunk {
         // already off) must not restart the decoder; the pick is
         // still remembered below either way.
         setAudioTrackIfDifferent(id, "switch audio track");
+        invalidateAspectApply(); // dedupe must not skip re-send
         applyAspectLayout(); // track switch can reset placement
         // v4.0.2: remember for the file; v4.0.3: and for the folder
         // (the folder write is what carries the pick to the next
@@ -256,6 +257,7 @@ abstract class PlayerPanelChunk extends PlayerLockChunk {
         if (player == null) return;
         String name = id == -1 ? null : trackName(player.getSpuTracks(), id);
         setSpuTrackIfDifferent(id, "switch subtitle track");
+        invalidateAspectApply(); // dedupe must not skip re-send
         applyAspectLayout(); // track switch can reset placement
         // v1.3: remember for the folder; v4.0.2: and for the file.
         saveFolderSubtitlePick(id, name);

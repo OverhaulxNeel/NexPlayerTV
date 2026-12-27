@@ -93,8 +93,8 @@ public class Tv600PortTest {
 
     @Test public void vaptAndVersionPins() throws Exception {
         String gradle = read("build.gradle");
-        assertTrue(gradle.contains("versionCode 66"));
-        assertTrue(gradle.contains("versionName '6.0.6'"));
+        assertTrue(gradle.contains("versionCode 69"));
+        assertTrue(gradle.contains("versionName '7.0.2'"));
         assertTrue(gradle.contains("minSdk 24"));
         assertTrue(gradle.contains("minifyEnabled true"));
         assertTrue(gradle.contains("shrinkResources true"));

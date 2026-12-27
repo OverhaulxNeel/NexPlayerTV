@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace 'neel.nex.player'
-    compileSdk 34
+    compileSdk 36
 
     // v11: About/Home read the version dynamically from
     // BuildConfig.VERSION_NAME — needs BuildConfig generation on.
@@ -166,8 +166,8 @@ android {
         }
         tv {
             dimension "device"
-            versionCode 66
-            versionName '6.0.6'
+            versionCode 69
+            versionName '7.0.2'
         }
     }
 }
@@ -176,10 +176,10 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
     implementation 'androidx.core:core:1.13.0'
-    // VLC engine — prebuilt libVLC 3.6.5 AAR (VLC 3.6.x, LGPL).
+    // VLC engine — prebuilt libVLC 3.7.8 AAR (LGPL), ported from phone 7.0.0 proven build; forces AGP 8.13/compileSdk 36.
     // Keeps VLC codecs, subtitles, SMB access and hardware decoding
     // without a native VLC build.
-    implementation 'org.videolan.android:libvlc-all:3.6.5'
+    implementation 'org.videolan.android:libvlc-all:3.7.8'
     // SMB2/3 client for browsing the router share (JCIFS-ng).
     implementation 'eu.agno3.jcifs:jcifs-ng:2.1.10'
     // v3.5: SMBJ copy engine — multi-credit large SMB2/3 reads
@@ -202,7 +202,7 @@ dependencies {
     implementation 'androidx.security:security-crypto:1.1.0-alpha06'
     // TV only: Leanback for the 10-foot home screen. The phone APK stays lean.
     // v1-tv1: 1.0.0, NOT 1.2.0 (needs compileSdk 35 + AGP 8.6.0 — this
-    // project is AGP 8.5.2 / compileSdk 34, and upgrading those would
+    // project is AGP 8.5.2 / compileSdk 36, and upgrading those would
     // touch the phone build too) and NOT 1.1.0 (no stable 1.1.0 was ever
     // published — it went 1.1.0-rc02 -> 1.2.0-alpha). 1.0.0 is stable and
     // has everything the TV home needs (BrowseSupportFragment, rows,

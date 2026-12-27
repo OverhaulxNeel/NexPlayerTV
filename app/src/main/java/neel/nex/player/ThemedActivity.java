@@ -3,6 +3,7 @@ package neel.nex.player;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -25,7 +26,15 @@ public abstract class ThemedActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         // No whole-screen/activity transition animation.
         // Screens open and close without a custom window animation
-        // (slide/fade caused ghosting on TV).
+        // (slide/fade caused ghosting on TV). Rotation jump-cut
+        // (phone 7.0.0) on every themed window for the same
+        // reason: no crossfade snapshot of the outgoing page.
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.rotationAnimation =
+                    WindowManager.LayoutParams.ROTATION_ANIMATION_JUMPCUT;
+            getWindow().setAttributes(lp);
+        } catch (Exception ignored) {}
     }
 
     @Override protected void onPause() {

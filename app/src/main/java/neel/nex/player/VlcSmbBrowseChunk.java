@@ -78,7 +78,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *     network caching); credentials are NEVER part of the key, so a
  *     login can never be destroyed by a later browse.
  *
- *  4. CREDENTIALS ONLY VIA THE NATIVE DIALOG (+ URL userinfo first).
+ *  4. CREDENTIALS VIA PER-MEDIA OPTIONS, DIALOG AS FALLBACK
+ *     (3.7.8, 26 Dec 2026; before: native dialog only). The
+ *     browse URI stays bare, but a known login now also rides
+ *     as ":smb-user="/"smb-pwd=" media options
+ *     (SmbClient.smbCredentialOptions), which
+ *     vlc_credential_get reads before the dialog — removing
+ *     the guest STATUS_ACCESS_DENIED tree-connect that
+ *     preceded every authenticated share open in the 26 Dec
+ *     device log. If the options are ever ignored, the dialog
+ *     path below answers exactly as before.
  *     VLC passes NO --smb-user/--smb-pwd/--smb-domain options at all
  *     (VLCOptions.kt: only --smb-force-v1 when Prefer SMB 1 is on).
  *     The access modules read credentials in this order
@@ -204,6 +213,11 @@ abstract class VlcSmbBrowseChunk extends VlcSmbStateChunk {
         // for SMB); the login goes through the native dialog.
         String uri = SmbClient.stripCredentials(smbUri);
         uri = uri.endsWith("/") ? uri : uri + "/";
+        // 5.3: a computer name becomes its IP for libVLC; the items
+        // get the name back below. The login dialog sees the IP.
+        final String askedUri = uri;
+        uri = SmbHostResolver.ensureForVlc(uri);
+        pendingHost = DataWipe.normalizeHost(uri);
 
         final List<MediaItem> collected =
                 Collections.synchronizedList(new ArrayList<MediaItem>());
@@ -216,6 +230,17 @@ abstract class VlcSmbBrowseChunk extends VlcSmbStateChunk {
         MediaList subs = null;
         try {
             media = new Media(lib, Uri.parse(uri));
+            // 3.7.8: credentials as per-media options on the bare
+            // URI (SmbClient.smbCredentialOptions), so smb2
+            // authenticates on the first tree-connect instead of
+            // a guest STATUS_ACCESS_DENIED probe followed by the
+            // login dialog (device log 26 Dec 2026). The dialog
+            // callback below stays as the fallback, answered at
+            // most once exactly as before; guest browses add no
+            // options and behave identically to before.
+            for (String opt : SmbClient.smbCredentialOptions(user, pass)) {
+                media.addOption(opt);
+            }
             // VLC MediaBrowser: subItems() BEFORE parseAsync, listener
             // attached BEFORE parsing. Items stream in as events.
             subs = media.subItems();
@@ -229,7 +254,8 @@ abstract class VlcSmbBrowseChunk extends VlcSmbStateChunk {
                             IMedia m = event.media;
                             Uri u = m.getUri();
                             if (u == null) return;
-                            String itemUri = SmbClient.stripCredentials(u.toString());
+                            String itemUri = SmbHostResolver.fromVlc(
+                                    SmbClient.stripCredentials(u.toString()), askedUri);
                             int type = m.getType();
                             boolean isDir = type == IMedia.Type.Directory;
                             String name = m.getMeta(IMedia.Meta.Title);
@@ -281,8 +307,12 @@ abstract class VlcSmbBrowseChunk extends VlcSmbStateChunk {
                 return null;
             }
             return new ArrayList<>(collected);
-        } catch (Exception e) {
-            lastError = VlcSmb.friendly(e);
+        } catch (Throwable t) {
+            // Linkage/JNI Errors included: a failed browse is a
+            // listing error on screen, not an app crash.
+            lastError = VlcSmb.friendly(
+                    t instanceof Exception ? (Exception) t
+                            : new Exception(String.valueOf(t)));
             return null;
         } finally {
             // Detach the listeners first (VLCObject.setEventListener

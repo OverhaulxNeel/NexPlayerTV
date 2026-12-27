@@ -87,6 +87,25 @@ abstract class SmbStateChunk {
      *  thread with NetworkOnMainThreadException. Volatile: the
      *  builder thread publishes it, every other thread reads it. */
     protected volatile CIFSContext baseCtx;
+    /** Serializes base-context construction/rebuild (initial
+     *  background build vs a signing-mode change rebuild). */
+    protected final Object contextLock = new Object();
+    /** Signing decision the live baseCtx was actually built
+     *  with. signingMode alone is not proof: copy workers refresh
+     *  it from Prefs, which used to leave baseCtx frozen at the
+     *  construction-time decision. */
+    protected volatile boolean baseSigning;
+    protected volatile boolean baseSigningKnown;
+    /** Bumped under contextLock after every base-context swap,
+     *  so lock-free readers can take a consistent snapshot. */
+    protected volatile long baseGeneration;
+    public boolean baseSigning() { return baseSigning; }
+    /** One retired generation kept for in-flight streams; closed
+     *  on the next rebuild so repeated toggles cannot leak pools. */
+    protected volatile CIFSContext retiredCtx;
+    protected volatile long rebuildFailAt;
+    protected volatile boolean rebuildFailDesired;
+    protected volatile Prefs cachedPrefs;
     /** v1.7: counted down when the background construction finished
      *  (success or failure) — callers wait on this, bounded, and
      *  never on the UI thread. */
@@ -219,8 +238,14 @@ abstract class SmbStateChunk {
      *  semantics for copy workers). No-op without a Context. */
     public String refreshSigningMode() {
         if (appCtx != null) {
-            try { signingMode = new Prefs(appCtx).smbSigningMode(); }
-            catch (Exception ignored) {}
+            try {
+                Prefs p = cachedPrefs;
+                if (p == null) { p = new Prefs(appCtx); cachedPrefs = p; }
+                signingMode = p.smbSigningMode();
+            } catch (Exception ignored) {
+                // Fail safe, never stale-Off: unknown reads = Smart.
+                signingMode = SmbSigning.DEFAULT;
+            }
         }
         return signingMode;
     }

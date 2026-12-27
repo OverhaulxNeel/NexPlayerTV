@@ -98,6 +98,7 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
             kept.add(new SavedServer(host, share, user, sealed));
         }
         writeServers(kept);
+        if (adding) DataWipe.noteLoginSaved(host);
     }
 
 
@@ -267,7 +268,7 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
     public String[] credsFor(String host) {
         if (host == null) return null;
         for (SavedServer s : PrefsMigrationChunk.parseServersJson(storedServersJson())) {
-            if (s.host.equals(host) && !s.user.isEmpty()) {
+            if (DataWipe.normalizeHost(s.host).equals(DataWipe.normalizeHost(host)) && !s.user.isEmpty()) {
                 String p = SecretStore.reveal(s.pass);
                 // 6.0.0 port (phone 5.3): no saved password:
                 // this session's, if any.

@@ -19,7 +19,7 @@ public final class AudioRouter {
             ArrayList<String> queueUris, ArrayList<String> queueTitles,
             String folderUri, String smbUser, String smbPass,
             boolean forceV1, String domain) {
-        String playUri = item.isSmb ? SmbClient.playUri(item.uri, smbUser, smbPass) : item.uri;
+        String playUri = item.isSmb ? SmbClient.stripCredentials(item.uri) : item.uri;
         Intent i = new Intent(activity, PlayerActivity.class);
         i.putExtra(PlayerActivity.EXTRA_URI, playUri);
         i.putExtra(PlayerActivity.EXTRA_TITLE, item.name);

@@ -11,10 +11,22 @@ It finds the server on your Wi-Fi, signs in once, remembers the login
 encrypted, and plays everything with real VLC codecs — 1080p series,
 4K HDR movies — on a clean Leanback home screen made for the TV.
 
-Package: `neel.nex.player` · Current version: **6.0.6** (Dec 2026,
-versionCode 66) · Latest release: [v6.0.6](https://github.com/OverhaulxNeel/NexPlayerTV/releases/tag/v6.0.6).
+Package: `neel.nex.player` · Current version: **7.0.2** (Dec 2026,
+versionCode 69) · Latest release: [v7.0.2](https://github.com/OverhaulxNeel/NexPlayerTV/releases/tag/v7.0.2).
 
 The phone version lives in the separate [NexPlayer](https://github.com/OverhaulxNeel/NexPlayer) repo.
+
+## What's new in 7.0.2
+
+- First play after an update no longer waits on a font-cache rebuild (prewarm re-runs once per version).
+
+## What's new in 7.0.1
+
+- Smart-sign upload speed stable (copy wake/Wi-Fi locks, phone parity).
+
+## What's new in 7.0.0
+
+- libVLC 3.7.8, player aspect/freeze/fluidity fixes, SMB login/forget/signing fixes ported from phone 7.0.0.
 
 ## What's new in 6.0.6
 
@@ -108,7 +120,7 @@ was not altered in transit. Signing costs speed, so three modes:
 nothing, fastest. *Smart Sign* (default) signs browsing, login and
 playback, and leaves bulk copy unsigned for full speed.
 
-- Engine: prebuilt libVLC **3.6.5** (`org.videolan.android:libvlc-all:3.6.5`, VLC 3.0.22).
+- Engine: prebuilt libVLC **3.7.8** (`org.videolan.android:libvlc-all:3.7.8`).
 - SMB discovery: JCIFS-ng 2.1.10; browsing is libVLC; copy engine is SMBJ 0.14.0 with jcifs fallback.
 - Java · AGP 8.5.2 · compileSdk / targetSdk 34 · minSdk 24 · Leanback 1.0.0.
 - Tested on a 4K Android TV.

@@ -71,7 +71,16 @@ import java.util.concurrent.TimeUnit;
  *     network caching); credentials are NEVER part of the key, so a
  *     login can never be destroyed by a later browse.
  *
- *  4. CREDENTIALS ONLY VIA THE NATIVE DIALOG (+ URL userinfo first).
+ *  4. CREDENTIALS VIA PER-MEDIA OPTIONS, DIALOG AS FALLBACK
+ *     (3.7.8, 26 Dec 2026; before: native dialog only). The
+ *     browse URI stays bare, but a known login now also rides
+ *     as ":smb-user="/"smb-pwd=" media options
+ *     (SmbClient.smbCredentialOptions), which
+ *     vlc_credential_get reads before the dialog — removing
+ *     the guest STATUS_ACCESS_DENIED tree-connect that
+ *     preceded every authenticated share open in the 26 Dec
+ *     device log. If the options are ever ignored, the dialog
+ *     path below answers exactly as before.
  *     VLC passes NO --smb-user/--smb-pwd/--smb-domain options at all
  *     (VLCOptions.kt: only --smb-force-v1 when Prefer SMB 1 is on).
  *     The access modules read credentials in this order
@@ -108,26 +117,83 @@ import java.util.concurrent.TimeUnit;
  *  when the list is empty. Callers must not treat empty as failure.
  */
 public class VlcSmb  extends VlcSmbBrowseChunk {
-    public static synchronized int[] videoDimensions(Context ctx, String uri,
-                                                     String user, String pass) {
+    /** Width and height of the first video track, or null. */
+    public static int[] videoDimensions(Context ctx, String uri, String user, String pass) {
+        Parsed p = parseTracks(ctx, uri, user, pass, 8000);
+        if (p == null || p.timedOut) return null;
+        for (IMedia.Track t : p.tracks) {
+            if (t != null && t.type == IMedia.Track.Type.Video) {
+                IMedia.VideoTrack vt = (IMedia.VideoTrack) t;
+                if (vt.width > 0 && vt.height > 0) return new int[]{vt.width, vt.height};
+            }
+        }
+        return null;
+    }
+
+    /** 5.2: result of {@link #parseTracks}. */
+    public static final class Parsed {
+        public final IMedia.Track[] tracks;
+        public final long durationMs;
+        public final boolean timedOut;
+        Parsed(IMedia.Track[] tracks, long durationMs, boolean timedOut) {
+            this.tracks = tracks; this.durationMs = durationMs; this.timedOut = timedOut;
+        }
+    }
+
+    /** Parses a local path or smb:// URI (login added here, answered to
+     *  libVLC's login dialog from user/pass) and returns its tracks and
+     *  duration; timedOut when the parse did not finish in time; null
+     *  when it could not start. Shared by videoDimensions (thumbnails,
+     *  Details) and module file details. */
+    public static Parsed parseTracks(Context ctx, String uri,
+                                     String user, String pass, long timeoutMs) {
+        // Same lock as browse() (VlcSmbBrowseChunk.class), NOT
+        // VlcSmb.class: both set the shared pendingUser/
+        // pendingPass/dialogAnswered statics the dialog callback
+        // reads, so a parse and a browse running concurrently
+        // could answer each other's login dialog with the wrong
+        // credentials. They were synchronized on different
+        // monitors before (browse on the chunk class, this on
+        // the subclass) and could genuinely overlap — thumbnail
+        // parses run on a pool while the user opens a folder.
+        synchronized (VlcSmbBrowseChunk.class) {
+            return parseTracksLocked(ctx, uri, user, pass, timeoutMs);
+        }
+    }
+
+    private static Parsed parseTracksLocked(Context ctx, String uri,
+                                            String user, String pass, long timeoutMs) {
+        boolean smb = uri != null && uri.startsWith("smb://");
+        // 5.3: a computer name becomes its IP for libVLC.
+        if (smb) uri = SmbHostResolver.ensureForVlc(uri);
         pendingUser = user == null ? "" : user;
         pendingPass = pass == null ? "" : pass;
-        pendingHost = DataWipe.normalizeHost(uri);
+        pendingHost = smb ? DataWipe.normalizeHost(uri) : "";
         dialogAnswered = false;
         LibVLC lib = lib(ctx);
-        if (lib == null) {
+        if (lib == null || uri == null) {
             pendingUser = "";
             pendingPass = "";
             pendingHost = "";
             return null;
         }
-        String playUri = uri;
-        if (uri != null && uri.startsWith("smb://")) {
-            playUri = SmbClient.playUri(uri, user, pass);
-        }
         Media media = null;
         try {
-            media = new Media(lib, Uri.parse(playUri));
+            // 3.7.8: bare URI + per-media credential options,
+            // never password-in-URI userinfo (playUri here made
+            // libVLC log "Password in a URI is DEPRECATED" twice
+            // per preparsed episode, 26 Dec device log, and put
+            // the login in every native log line). The dialog
+            // callback (pendingUser/pendingPass above) remains
+            // the fallback if the options are ignored.
+            if (smb) {
+                media = new Media(lib, Uri.parse(SmbClient.stripCredentials(uri)));
+                for (String opt : SmbClient.smbCredentialOptions(user, pass)) {
+                    media.addOption(opt);
+                }
+            }
+            else if (uri.startsWith("/")) media = new Media(lib, uri);
+            else media = new Media(lib, Uri.parse(uri));
             final CountDownLatch parsed = new CountDownLatch(1);
             media.setEventListener(new IMedia.EventListener() {
                 @Override public void onEvent(IMedia.Event event) {
@@ -136,29 +202,36 @@ public class VlcSmb  extends VlcSmbBrowseChunk {
                     }
                 }
             });
-            boolean started = media.parseAsync(
-                    IMedia.Parse.ParseNetwork | IMedia.Parse.DoInteract, 0);
+            int flags = smb ? IMedia.Parse.ParseNetwork | IMedia.Parse.DoInteract
+                            : IMedia.Parse.ParseLocal | IMedia.Parse.ParseNetwork;
+            // Bound the NATIVE parse by the same deadline the
+            // caller already imposes (was 0 = preparsing ran on
+            // past our timeout/release, holding the SMB session
+            // while the next episode's parse queued behind it).
+            int nativeTimeout = (int) Math.max(0, Math.min(timeoutMs, Integer.MAX_VALUE));
+            boolean started = media.parseAsync(flags, nativeTimeout);
             if (!started) return null;
             boolean done = false;
             try {
-                done = parsed.await(8000, TimeUnit.MILLISECONDS);
+                done = parsed.await(timeoutMs, TimeUnit.MILLISECONDS);
             } catch (InterruptedException ignored) {}
-            if (!done) return null;
+            if (!done) return new Parsed(new IMedia.Track[0], 0, true);
             int n = 0;
             try { n = media.getTrackCount(); } catch (Exception ignored) {}
+            java.util.List<IMedia.Track> list = new java.util.ArrayList<>();
             for (int i = 0; i < n; i++) {
                 try {
                     IMedia.Track t = media.getTrack(i);
-                    if (t != null && t.type == IMedia.Track.Type.Video) {
-                        IMedia.VideoTrack vt = (IMedia.VideoTrack) t;
-                        if (vt.width > 0 && vt.height > 0) {
-                            return new int[]{vt.width, vt.height};
-                        }
-                    }
+                    if (t != null) list.add(t);
                 } catch (Exception ignored) {}
             }
-            return null;
-        } catch (Exception e) {
+            long dur = 0;
+            try { dur = media.getDuration(); } catch (Exception ignored) {}
+            return new Parsed(list.toArray(new IMedia.Track[0]), dur, false);
+        } catch (Throwable t) {
+            // Metadata preparsing is non-essential (badge/details):
+            // a JNI/linkage Error here must degrade to "no
+            // badge", never crash the browsing screen.
             return null;
         } finally {
             try { if (media != null) media.setEventListener(null); } catch (Exception ignored) {}
@@ -190,9 +263,11 @@ public class VlcSmb  extends VlcSmbBrowseChunk {
         }
         // A browse of this host still in flight must not answer
         // the native dialog with the forgotten login afterwards.
-        if (normalizedHosts.contains(pendingHost)) {
-            pendingUser = "";
-            pendingPass = "";
+        synchronized (VlcSmbBrowseChunk.class) {
+            if (normalizedHosts.contains(pendingHost)) {
+                pendingUser = "";
+                pendingPass = "";
+            }
         }
         lastError = "";
         lastNativeDiagnosis = "";
