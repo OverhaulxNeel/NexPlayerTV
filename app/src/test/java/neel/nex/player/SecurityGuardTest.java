@@ -176,6 +176,73 @@ public class SecurityGuardTest {
         assertFalse(SmbSigning.copySigned(SmbSigning.SMART));
     }
 
+    @Test public void signingPropertyMapsFullMinimalBaseWorker() throws Exception {
+        // Off/On/Smart (+ unknown = Smart) x browse/copy decision
+        // x full/minimal property set: signingPreferred and
+        // ipcSigningEnforced always carry the same value. Base
+        // contexts pass jcifsSigned(mode), copy workers pass
+        // copySigned(mode) into these same two builders.
+        String[] modes = {SmbSigning.OFF, SmbSigning.ON,
+                SmbSigning.SMART, "bogus", null};
+        for (String mode : modes) {
+            boolean[] decisions = {SmbSigning.jcifsSigned(mode),
+                    SmbSigning.copySigned(mode)};
+            for (boolean signing : decisions) {
+                java.util.Properties[] sets = {
+                        SmbClient.defaultProperties(false, signing),
+                        SmbClient.minimalProperties(false, signing)};
+                for (java.util.Properties props : sets) {
+                    assertEquals(String.valueOf(signing), props.getProperty(
+                            "jcifs.smb.client.signingPreferred"));
+                    assertEquals(String.valueOf(signing), props.getProperty(
+                            "jcifs.smb.client.ipcSigningEnforced"));
+                }
+            }
+        }
+        // One shared builder: the two signing keys are set in
+        // exactly one place, used by both property sets; base
+        // and worker construction both go through full-then-
+        // minimal, with no default-context fallback.
+        String client = read("src/main/java/neel/nex/player/SmbClient.java");
+        assertEquals(1, client.split("\"jcifs.smb.client.signingPreferred\"", -1).length - 1);
+        assertEquals(1, client.split("\"jcifs.smb.client.ipcSigningEnforced\"", -1).length - 1);
+        assertTrue(client.contains("applySigning(p, signing)"));
+        assertTrue(client.contains("applySigning(minimal, signing)"));
+        assertTrue(client.contains("defaultProperties(preferSmb1, signing)"));
+        assertTrue(client.contains("minimalProperties(preferSmb1, signing)"));
+        assertFalse(client.contains("import jcifs.context.SingletonContext"));
+        String uri = read("src/main/java/neel/nex/player/SmbUriChunk.java");
+        assertTrue(uri.contains(
+                "SmbClient.defaultProperties(preferSmb1, signing)"));
+        assertTrue(uri.contains(
+                "SmbClient.minimalProperties(preferSmb1, signing)"));
+        assertFalse(uri.contains("import jcifs.context.SingletonContext"));
+    }
+
+    @Test public void signingModeCapturedOncePerTransfer() throws Exception {
+        // One persisted-mode read per transfer (in transferBytes);
+        // parallel probe/workers and the sequential fallback all
+        // receive that captured mode, so a Settings change applies
+        // to the next transfer only. The capture logs mode +
+        // browse/copy decisions, with no host/user/secret.
+        String transfer = read(
+                "src/main/java/neel/nex/player/FileCopierTransferChunk.java");
+        assertEquals(1, transfer.split("copySigningMode\\(activity\\)", -1).length - 1);
+        assertTrue(transfer.contains(
+                "final String signingMode = copySigningMode(activity)"));
+        assertTrue(transfer.contains("progress, size,\n                    signingMode)"));
+        assertTrue(transfer.contains("progress,\n                signingMode)"));
+        assertTrue(transfer.contains("\"copy signing mode=\" + signingMode"));
+        assertTrue(transfer.contains(
+                "\" browseSigning=\" + SmbSigning.jcifsSigned(signingMode)"));
+        assertTrue(transfer.contains(
+                "\" copySigning=\" + SmbSigning.copySigned(signingMode)"));
+        // Every SMBJ/JCIFS copy connection in the transfer uses
+        // the captured mode, never a fresh read or a literal.
+        assertFalse(transfer.contains("connectSmbjFor(src.uri, srcCreds, SmbSigning"));
+        assertTrue(transfer.contains("newWorkerContext(signingMode)"));
+    }
+
     @Test public void smbjSigningConfigsAndNegotiationFallback() throws Exception {
         String smbj = read("src/main/java/neel/nex/player/SmbjCopy.java");
         // Signed config: full dialect set + signing on.

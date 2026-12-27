@@ -260,6 +260,9 @@
 <string name="wizard_all_files_come_back">Allow all file access, then come back here</string>
 <string name="wizard_media_already">Media access is already granted</string>
 <string name="about_app_icon">NexPlayer icon</string>
+<string name="smb_remove_discovered">Remove</string>
+<string name="smb_remove_discovered_msg">Remove %1$s from discovered servers? It will appear again if a scan finds it.</string>
+<string name="smb_removed_discovered">%1$s removed</string>
 <string name="smb_sign_in_different">Sign in as different user</string>
 <string name="smb_shares_on">Shares on %1$s…</string>
 <string name="smb_something_wrong">Something went wrong — please try again.</string>

@@ -153,7 +153,7 @@ abstract class TvAudioQueueChunk extends TvAudioEngineChunk {
         updateTrackIndex();
         if (player == null || libVLC == null) return;
         try { player.stop(); } catch (Exception ignored) {}
-        Media media = new Media(libVLC, TvAudioMetadata.toUri(playUri));
+        Media media = new Media(libVLC, TvAudioMetadata.toUri(SmbHostResolver.toVlc(playUri)));
         long resume = history.resumePosition(historyKey);
         if (resume > 0) {
             media.addOption(":start-time=" + (resume / 1000L));

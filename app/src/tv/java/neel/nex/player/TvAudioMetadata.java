@@ -40,7 +40,7 @@ final class TvAudioMetadata {
                 Media media = null;
                 try {
                     if (libVLC != null && uri != null) {
-                        media = new Media(libVLC, toUri(uri));
+                        media = new Media(libVLC, toUri(SmbHostResolver.ensureForVlc(uri)));
                         int flags = uri.startsWith("smb://")
                                 ? (IMedia.Parse.ParseNetwork | IMedia.Parse.FetchNetwork)
                                 : IMedia.Parse.FetchLocal;
