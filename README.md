@@ -169,6 +169,34 @@ Binary files (launcher PNGs, TV banner, nine-patch PNGs, Gradle wrapper jar)
 are stored base64-encoded under `binary-assets/` — the GitHub API only
 carries text — and `restore-assets.sh` decodes them back.
 
+## Source tree
+
+```text
+NexPlayerTV/
+├── app/                        # Android TV app module
+│   ├── build.gradle            # app build config (version, signing, shrinking)
+│   ├── proguard-rules.pro      # R8 keep rules
+│   └── src/
+│       ├── main/
+│       │   ├── AndroidManifest.xml
+│       │   ├── java/           # shared app source (package neel.nex.player)
+│       │   └── res/            # layouts, drawables, values, themes
+│       ├── tv/                 # TV (Leanback) source set: java/ + res/
+│       ├── phone/              # phone-flavour source set: java/ + res/
+│       └── test/               # unit tests
+├── docs/                       # spec, final-build notes, security review
+├── binary-assets/              # base64-encoded binaries (icons, banner, nine-patches, wrapper)
+├── restore-assets.sh           # decodes binary-assets/ back into place
+├── build.gradle                # root build config
+├── settings.gradle             # Gradle project settings
+├── gradle.properties           # Gradle/AndroidX properties
+├── gradle/                     # Gradle wrapper
+├── gradlew / gradlew.bat       # Gradle wrapper launchers
+├── CHANGELOG.md                # release history
+├── LICENSE                     # GPLv2
+└── README.md                   # this file
+```
+
 ## Credits
 
 - **[Chitrarthrai](https://github.com/chitrarthrai)** — collaborator since
