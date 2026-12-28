@@ -60,7 +60,7 @@ final class SecretStore {
             System.arraycopy(ct, 0, all, iv.length, ct.length);
             return PREFIX + Base64.encodeToString(all, Base64.NO_WRAP);
         } catch (Exception e) {
-            Log.w("SecretStore", "encrypt failed (attempt " + attempt + ")", e);
+            NexLog.survived("SecretStore", "encrypt failed (attempt " + attempt + ")", e);
         }
         }
         return null;
@@ -80,7 +80,7 @@ final class SecretStore {
             byte[] pt = c.doFinal(all, IV_LEN, all.length - IV_LEN);
             return new String(pt, StandardCharsets.UTF_8);
         } catch (Exception e) {
-            Log.w("SecretStore", "decrypt failed; password must be re-entered", e);
+            NexLog.survived("SecretStore", "decrypt failed; password must be re-entered", e);
             return "";
         }
     }

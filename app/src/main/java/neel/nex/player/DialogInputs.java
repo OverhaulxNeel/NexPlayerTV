@@ -307,6 +307,7 @@ final class DialogInputs {
         etPass.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         etPass.setTransformationMethod(PasswordTransformationMethod.getInstance());
+        etPass.setSaveEnabled(false); // never in view-state bundles
         etPass.setImeOptions(EditorInfo.IME_ACTION_DONE);
         passWrap.addView(etPass, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -440,6 +441,9 @@ final class DialogInputs {
             }
         });
 
+        // Password lives only until dismiss (Connect copies it
+        // into a String first); clear the field either way.
+        dialog.setOnDismissListener(d -> etPass.setText(""));
         dialog.show();
         SecUtil.guardSensitiveWindow(dialog.getWindow());
         scroll.post(new Runnable() {

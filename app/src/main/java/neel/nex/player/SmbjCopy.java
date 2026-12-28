@@ -83,8 +83,8 @@ public class SmbjCopy implements Closeable {
             .withSigningEnabled(true)
             .build();
 
-    /** Unsigned SMB 2.1 fast path (Sign Off / Smart copy, and
-     *  the logged negotiation-failure fallback in Sign On). */
+    /** Unsigned SMB 2.1 fast path (Sign Off / Smart copy only;
+     *  Sign On never falls back to it). */
     private static final SmbConfig CONFIG_UNSIGNED = SmbConfig.builder()
             .withBufferSize(8 * 1024 * 1024)
             .withDialects(SMB2Dialect.SMB_2_1)
@@ -97,7 +97,8 @@ public class SmbjCopy implements Closeable {
     private final DiskShare share;
     /** True when this connection negotiated with signing on. */
     private final boolean signed;
-    /** True only for the Sign On negotiation-failure retry. */
+    /** Legacy label flag; always false since Sign On went
+     *  fail-closed (no unsigned fallback exists to label). */
     private final boolean fallback;
     /** The signing mode this copy was started under. */
     private final String mode;
@@ -125,17 +126,16 @@ public class SmbjCopy implements Closeable {
     /** The signing mode in effect for this connection. */
     public String modeLabel() { return mode; }
 
-    /** Negotiation (client.connect) itself failed — the ONLY
-     *  failure Sign On may retry unsigned. An auth or share
-     *  failure after a successful negotiate is a real failure
-     *  and must surface, never downgrade silently. */
+    /** Negotiation (client.connect) itself failed. Kept as a
+     *  distinct type for diagnostics; Sign On surfaces it as
+     *  an error like any other (fail-closed, M6/A2). */
     private static final class NegotiationFailed extends IOException {
         NegotiationFailed(Throwable cause) { super(String.valueOf(cause), cause); }
     }
 
     /** Connects to one share under a signing mode (SmbSigning).
-     *  Sign On: signed config, unsigned SMB 2.1 retry ONLY on
-     *  negotiation failure (logged). Sign Off / Smart: unsigned
+     *  Sign On: signed config, fail-closed (no unsigned retry).
+     *  Sign Off / Smart: unsigned
      *  SMB 2.1 fast path directly. Throws IOException on failure
      *  — the caller then falls back to jcifs. Never returns a
      *  half-open connection. Every outcome logs mode + dialect
@@ -152,24 +152,16 @@ public class SmbjCopy implements Closeable {
                     + " host=" + host + " share=" + shareName);
             return c;
         }
-        try {
-            SmbjCopy c = connectWith(CONFIG_SIGNED, true, false, mode,
-                    host, shareName, user, pass);
-            NexLog.note("smbj connect mode=" + mode + " dialect=" + c.dialect()
-                    + " signing=" + c.signingLabel()
-                    + " host=" + host + " share=" + shareName);
-            return c;
-        } catch (NegotiationFailed negotiationFail) {
-            NexLog.survived("smbj SIGNED negotiation failed (mode=" + mode
-                    + "), retrying UNSIGNED SMB2.1 fallback host=" + host
-                    + " share=" + shareName, negotiationFail);
-            SmbjCopy c = connectWith(CONFIG_UNSIGNED, false, true, mode,
-                    host, shareName, user, pass);
-            NexLog.note("smbj connect mode=" + mode + " dialect=" + c.dialect()
-                    + " signing=" + c.signingLabel()
-                    + " host=" + host + " share=" + shareName);
-            return c;
-        }
+        // M6/A2 fail-closed: no unsigned downgrade retry in
+        // Sign On, whatever stage failed. The caller may fall
+        // back to the JCIFS engine, whose copy context follows
+        // the same signing mode (SmbSigning.copySigned).
+        SmbjCopy c = connectWith(CONFIG_SIGNED, true, false, mode,
+                host, shareName, user, pass);
+        NexLog.note("smbj connect mode=" + mode + " dialect=" + c.dialect()
+                + " signing=" + c.signingLabel()
+                + " host=" + host + " share=" + shareName);
+        return c;
     }
 
     private static SmbjCopy connectWith(SmbConfig config, boolean signed,
@@ -188,7 +180,13 @@ public class SmbjCopy implements Closeable {
                 session = connection.authenticate(
                         new AuthenticationContext(user, pass.toCharArray(), ""));
             } catch (Exception first) {
-                // Some servers want the workgroup as the domain.
+                // Some servers want the workgroup as the domain
+                // — but re-sending the credential is allowed
+                // ONLY on a proven logon failure (M6/A2). A
+                // transport/negotiation error proves nothing
+                // about the domain and must not double-send.
+                if (!NetworkGuard.isProvenLogonFailure(chainText(first)))
+                    throw first;
                 session = connection.authenticate(
                         new AuthenticationContext(user, pass.toCharArray(), "WORKGROUP"));
             }
@@ -202,6 +200,17 @@ public class SmbjCopy implements Closeable {
             throw new IOException("smbj connect " + host + "/" + shareName
                     + " failed: " + e, e);
         }
+    }
+
+    /** Exception chain as text for the proven-logon check. */
+    private static String chainText(Throwable t) {
+        StringBuilder sb = new StringBuilder();
+        for (Throwable c = t; c != null; c = c.getCause()) {
+            sb.append(c.getClass().getName()).append(": ")
+                    .append(String.valueOf(c.getMessage())).append('\n');
+            if (c.getCause() == c) break;
+        }
+        return sb.toString();
     }
 
     /** Splits a credential-free, decoded smb:// URI into

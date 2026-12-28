@@ -125,10 +125,13 @@ abstract class FileDeletePromptChunk {
         if (item.uri.startsWith("nexplayer://")) return true;
         try {
             if (item.isSmb) {
+                // D1: a dot-segment URI is treated as a root —
+                // never offered for delete.
+                if (FileOps.hasDotSegment(item.uri)) return true;
                 if (SmbClient.isServerRoot(item.uri)) return true;
                 // Share root: smb://host/share/ — exactly one path
                 // segment after the host.
-                String rest = SmbClient.stripCredentials(item.uri)
+                String rest = FileOps.normalizeForCompare(item.uri)
                         .substring("smb://".length());
                 int slash = rest.indexOf('/');
                 if (slash < 0) return true;

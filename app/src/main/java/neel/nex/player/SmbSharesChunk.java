@@ -58,7 +58,7 @@ abstract class SmbSharesChunk extends SmbNamesChunk {
             return shares;
         } catch (Throwable t) {
             lastError = "Something went wrong while listing shares — please try again.";
-            lastDiagnostics = "unexpected error: " + String.valueOf(t.getMessage());
+            lastDiagnostics = "unexpected error: " + SecUtil.redactError(t);
             lastNeedsCredentials = false;
             lastNeedsShareName = false;
             return new ArrayList<>();
@@ -73,6 +73,7 @@ abstract class SmbSharesChunk extends SmbNamesChunk {
         lastReachable = false;
         lastNeedsCredentials = false;
         lastProvenAuthFailure = false;
+        lastListTruncated = false;
         lastNeedsShareName = false;
         StringBuilder diag = new StringBuilder();
         boolean haveCreds = user != null && !user.isEmpty();
@@ -125,9 +126,19 @@ abstract class SmbSharesChunk extends SmbNamesChunk {
         // (see lastNeedsShareName), and this step simply does not run.
         String savedShare = null;
         try { savedShare = new Prefs(ctx).shareFor(host); } catch (Exception ignored) {}
-        if (savedShare != null && !savedShare.isEmpty()) {
+        if (lastProvenAuthFailure) {
+            // The login was just PROVEN rejected: opening the
+            // saved share directly would send the same wrong
+            // password again — one more failed logon towards a
+            // server lockout, with no chance of success. Skip
+            // straight to the Access-denied answer / re-prompt.
+            diagAppend(diag, "direct share skipped: login already proven rejected");
+        } else if (savedShare != null && !savedShare.isEmpty()) {
             progress("Opening " + savedShare + " directly\u2026");
-            List<MediaItem> direct = VlcSmb.browse(ctx, "smb://" + host + "/" + savedShare + "/", user, pass);
+            List<MediaItem> direct = NetworkGuard.validShareName(savedShare)
+                    ? VlcSmb.browse(ctx, "smb://" + host + "/"
+                            + NetworkGuard.encodeSegment(savedShare) + "/", user, pass)
+                    : null;
             noteBrowse();
             if (direct != null && !direct.isEmpty()
                     && !VlcSmb.diagnosisIsAuthFailure(VlcSmb.lastNativeDiagnosis())) {
@@ -174,6 +185,7 @@ abstract class SmbSharesChunk extends SmbNamesChunk {
     /** Fold the last VlcSmb.browse() outcome into this client's
      *  reachability / proven-auth-failure state. */
     protected void noteBrowse() {
+        if (VlcSmb.lastTruncated()) lastListTruncated = true;
         if (VlcSmb.lastReachedServer()) lastReachable = true;
         if (VlcSmb.diagnosisIsAuthFailure(VlcSmb.lastNativeDiagnosis())) {
             lastProvenAuthFailure = true;

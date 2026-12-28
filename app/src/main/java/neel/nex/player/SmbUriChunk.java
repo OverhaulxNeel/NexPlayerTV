@@ -56,6 +56,28 @@ abstract class SmbUriChunk extends SmbFilesChunk {
         String head = smbUri.substring(0, slash + 1); // "smb://host/"
         String path = smbUri.substring(slash + 1);
         if (path.indexOf('%') < 0) return smbUri; // fast path: nothing to do
+        // M10: decode per segment; a segment that decodes to
+        // "." or ".." stays encoded — decoding %2e%2e into a
+        // real dot segment would let a listing climb out of
+        // the share in copy/delete (JCIFS resolves it).
+        String[] segs = path.split("/", -1);
+        StringBuilder joined = new StringBuilder(path.length());
+        for (int i = 0; i < segs.length; i++) {
+            if (i > 0) joined.append('/');
+            String decoded = NetworkGuard.decodeSegment(segs[i]);
+            if (decoded.equals(".") || decoded.equals("..")
+                    || decoded.indexOf('\\') >= 0) {
+                joined.append(segs[i]);
+            } else {
+                joined.append(decodeSmbSegment(segs[i]));
+            }
+        }
+        return head + joined;
+    }
+
+    /** One segment of decodeSmbPath (see there). */
+    private static String decodeSmbSegment(String path) {
+        if (path.indexOf('%') < 0) return path;
         try {
             byte[] bytes = path.getBytes("UTF-8");
             java.io.ByteArrayOutputStream out =
@@ -78,9 +100,9 @@ abstract class SmbUriChunk extends SmbFilesChunk {
                 }
                 out.write(b);
             }
-            return head + new String(out.toByteArray(), "UTF-8");
+            return new String(out.toByteArray(), "UTF-8");
         } catch (Exception e) {
-            return smbUri;
+            return path;
         }
     }
 
@@ -150,24 +172,24 @@ abstract class SmbUriChunk extends SmbFilesChunk {
             c = new BaseContext(new PropertyConfiguration(
                     SmbClient.defaultProperties(preferSmb1, signing)));
         } catch (Throwable th) {
-            Log.e(TAG, "Worker context start failed (full properties): " + th);
+            NexLog.note(TAG, "Worker context start failed (full properties): " + SecUtil.redactError(th));
         }
         if (c == null) {
             try {
                 c = new BaseContext(new PropertyConfiguration(
                         SmbClient.minimalProperties(preferSmb1, signing)));
             } catch (Throwable th) {
-                Log.e(TAG, "Worker context start failed (minimal properties): " + th);
+                NexLog.note(TAG, "Worker context start failed (minimal properties): " + SecUtil.redactError(th));
             }
         }
         if (c != null) {
             try {
                 if (c.getUrlHandler() == null) {
-                    Log.e(TAG, "Worker context unusable: getUrlHandler() returned null");
+                    NexLog.note(TAG, "Worker context unusable: getUrlHandler() returned null");
                     c = null;
                 }
             } catch (Throwable th) {
-                Log.e(TAG, "Worker context unusable: " + th);
+                NexLog.note(TAG, "Worker context unusable: " + SecUtil.redactError(th));
                 c = null;
             }
         }

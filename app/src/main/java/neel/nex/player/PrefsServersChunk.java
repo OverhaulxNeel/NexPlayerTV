@@ -17,6 +17,16 @@ import java.util.Set;
 /** Chunk of Prefs — split for size only; behavior identical to the
  *  original single file. See Prefs for the assembled class. */
 abstract class PrefsServersChunk extends PrefsFavoritesChunk {
+    /** One lock for saved-login read-modify-writes across all
+     *  Prefs instances (sign-in save vs forget purge racing). */
+    private static final Object SERVERS_LOCK = new Object();
+
+    /** True when two stored host spellings are one server
+     *  (case/port/encoding/trailing-dot fold). Pure. Tested. */
+    static boolean sameSavedHost(String a, String b) {
+        String na = DataWipe.normalizeHost(a);
+        return !na.isEmpty() && na.equals(DataWipe.normalizeHost(b));
+    }
     // Cross-chunk declarations (implemented in a later chunk).
     protected abstract Set<String> cachedServers();
     protected abstract String preferredServer();
@@ -38,9 +48,18 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
 
     /** Every saved login, one per host, passwords decrypted. */
     public List<SavedServer> savedServers() {
+        List<SavedServer> parsed =
+                PrefsMigrationChunk.parseServersJson(storedServersJson());
+        // One row per server identity: legacy duplicates under
+        // variant spellings (NAS / nas:445) collapse, latest wins.
         List<SavedServer> out = new ArrayList<>();
-        for (SavedServer s : PrefsMigrationChunk.parseServersJson(storedServersJson())) {
-            out.add(new SavedServer(s.host, s.share, s.user, SecretStore.reveal(s.pass)));
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (int i = parsed.size() - 1; i >= 0; i--) {
+            SavedServer s = parsed.get(i);
+            String key = DataWipe.normalizeHost(s.host);
+            if (!key.isEmpty() && !seen.add(key)) continue;
+            out.add(0, new SavedServer(s.host, s.share, s.user,
+                    SecretStore.reveal(s.pass)));
         }
         return out;
     }
@@ -48,8 +67,34 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
     /** Hosts that have a saved login (names only). */
     public Set<String> savedHosts() {
         Set<String> out = new HashSet<>();
+        java.util.Set<String> seen = new HashSet<>();
         for (SavedServer s : PrefsMigrationChunk.parseServersJson(storedServersJson())) {
-            if (!s.host.isEmpty()) out.add(s.host);
+            // Dedupe by identity, keep a spelling for display;
+            // a later duplicate spelling replaces the earlier.
+            String key = DataWipe.normalizeHost(s.host);
+            if (s.host.isEmpty() || key.isEmpty()) continue;
+            if (!seen.add(key)) {
+                out.removeIf(h -> sameSavedHost(h, s.host));
+            }
+            out.add(s.host);
+        }
+        return out;
+    }
+
+    /** Hosts whose saved login has a user but no stored
+     *  password — the session-only ("Remember" unticked)
+     *  marker that survives process death. Their libVLC
+     *  keystore copy must be purged at startup (H4), because
+     *  the in-memory session password is gone by then. */
+    public Set<String> sessionOnlyHosts() {
+        Set<String> out = new HashSet<>();
+        for (SavedServer s : PrefsMigrationChunk.parseServersJson(storedServersJson())) {
+            if (s.user == null || s.user.isEmpty()) continue;
+            String p = SecretStore.reveal(s.pass);
+            if (p == null || p.isEmpty()) {
+                String key = DataWipe.normalizeHost(s.host);
+                if (!key.isEmpty()) out.add(key);
+            }
         }
         return out;
     }
@@ -58,6 +103,10 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
      *  per host, so a stale guest entry can never shadow real creds.
      *  Empty-user logins are NOT saved: guest is not a saved login. */
     public void saveServer(String host, String share, String user, String pass) {
+        synchronized (SERVERS_LOCK) { saveServerLocked(host, share, user, pass); }
+    }
+
+    private void saveServerLocked(String host, String share, String user, String pass) {
         if (host == null || host.isEmpty()) return;
         // Guest saves nothing — and must not delete a saved login
         // either (the old empty-user write dropped the host entry).
@@ -73,7 +122,7 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
         boolean adding = user != null && !user.isEmpty();
         boolean newHost = true;
         for (SavedServer s : existing) {
-            if (s.host.equals(host)) { newHost = false; break; }
+            if (sameSavedHost(s.host, host)) { newHost = false; break; }
         }
         // Cap at 1,000 saved logins. Credentials are never pruned
         // to make room: adding a NEW host at the cap is refused
@@ -83,12 +132,12 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
         // always stays allowed.
         if (adding && !JsonBackupChunk.serverAddAllowed(
                 existing.size(), newHost, JsonBackupChunk.MAX_ENTRIES)) {
-            Log.w(TAG, "saved server limit reached; login not saved");
+            NexLog.note(TAG, "saved server limit reached; login not saved");
             return;
         }
         List<SavedServer> kept = new ArrayList<>();
         for (SavedServer s : existing) {
-            if (!s.host.equals(host)) kept.add(s);
+            if (!sameSavedHost(s.host, host)) kept.add(s);
         }
         if (adding && SessionLogins.sessionOnly(host)) {
             // 6.0.0 port (phone 5.3): "Remember password" unticked:
@@ -101,13 +150,20 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
             if (sealed == null) {
                 // Encryption failed: refuse to store plaintext.
                 // Any existing login for this host is kept as-is.
-                Log.w(TAG, "password encryption failed; login not saved");
+                NexLog.note(TAG, "password encryption failed; login not saved");
                 return;
             }
             kept.add(new SavedServer(host, share, user, sealed));
         }
         writeServers(kept);
-        if (adding) DataWipe.noteLoginSaved(host);
+        if (adding) {
+            DataWipe.noteLoginSaved(host);
+            // Deliberately NO network-identity recording here:
+            // saving a login is not proof the user connected on
+            // this network (automatic resume re-listings re-save
+            // too). Identity is recorded only on proof of a
+            // user-armed connect (SecUtil.recordIdentityIfArmed).
+        }
     }
 
 
@@ -117,6 +173,10 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
      *  login stores, so a deferred migration can never bring a
      *  forgotten login back. Returns logins removed. */
     public int removeServersMatching(DataWipe.KeyMatcher hostMatcher) {
+        synchronized (SERVERS_LOCK) { return removeServersMatchingLocked(hostMatcher); }
+    }
+
+    private int removeServersMatchingLocked(DataWipe.KeyMatcher hostMatcher) {
         if (hostMatcher == null) return 0;
         SessionLogins.forgetMatching(hostMatcher);
         List<SavedServer> kept = new ArrayList<>();
@@ -180,7 +240,7 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
                     old.edit().putStringSet(KEY_SERVERS, kept).commit();
                 }
             } catch (Exception e) {
-                Log.w(TAG, "legacy login scrub failed: " + e);
+                NexLog.note(TAG, "legacy login scrub failed: " + SecUtil.redactError(e));
             }
             return removed;
         }
@@ -204,7 +264,7 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
                 }
             }
         } catch (Exception e) {
-            Log.w(TAG, "legacy login scrub failed: " + e);
+            NexLog.note(TAG, "legacy login scrub failed: " + SecUtil.redactError(e));
         }
         return removed;
     }
@@ -276,8 +336,14 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
      *  never count as saved credentials — the user must be asked. */
     public String[] credsFor(String host) {
         if (host == null) return null;
-        for (SavedServer s : PrefsMigrationChunk.parseServersJson(storedServersJson())) {
-            if (DataWipe.normalizeHost(s.host).equals(DataWipe.normalizeHost(host)) && !s.user.isEmpty()) {
+        // Latest matching login wins: legacy duplicates under
+        // variant spellings must not let a stale password shadow
+        // the one saved most recently.
+        java.util.List<SavedServer> parsed =
+                PrefsMigrationChunk.parseServersJson(storedServersJson());
+        for (int i = parsed.size() - 1; i >= 0; i--) {
+            SavedServer s = parsed.get(i);
+            if (sameSavedHost(s.host, host) && !s.user.isEmpty()) {
                 String p = SecretStore.reveal(s.pass);
                 // 6.0.0 port (phone 5.3): no saved password:
                 // this session's, if any.
@@ -293,12 +359,13 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
 
     /** Saved login for AUTOMATIC use (thumbnail/metadata,
      *  copy/delete saved fallback, probe): only on the recorded
-     *  home network (SecUtil.trustedForAutoAuth); elsewhere or
-     *  unknown, null so the caller prompts/skips instead of
-     *  sending the login to a same-IP stranger. Explicit user
-     *  connects use credsFor() and record the identity. */
+     *  network recorded for THIS host (SecUtil.trustedForAutoAuth);
+     *  elsewhere or unknown, null so the caller prompts/skips
+     *  instead of sending the login to a same-IP stranger.
+     *  Explicit user connects use credsFor() (known-different
+     *  gated at the tap) and arm record-on-proof. */
     public String[] autoCredsFor(String host) {
-        return SecUtil.trustedForAutoAuth(appCtx) ? credsFor(host) : null;
+        return SecUtil.trustedForAutoAuth(appCtx, host) ? credsFor(host) : null;
     }
 
     protected String storedServersJson() {
@@ -365,11 +432,14 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
             if (candidate != null) {
                 final java.util.Set<String> keptHosts =
                         new java.util.HashSet<>();
-                for (SavedServer sv : stored) keptHosts.add(sv.host);
+                for (SavedServer sv : stored) {
+                    keptHosts.add(DataWipe.normalizeHost(sv.host));
+                }
                 candidate = JsonBackupChunk.scrubServerArray(candidate,
                         new DataWipe.KeyMatcher() {
                             @Override public boolean matches(String host) {
-                                return !keptHosts.contains(host);
+                                return !keptHosts.contains(
+                                        DataWipe.normalizeHost(host));
                             }
                         });
                 ed.putString(KEY_SERVERS_JSON_BAK, candidate);

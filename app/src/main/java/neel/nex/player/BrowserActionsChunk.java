@@ -60,14 +60,14 @@ abstract class BrowserActionsChunk extends BrowserLifecycleChunk {
         if (currentUri == null) return;
         Prefs prefs = new Prefs(this);
         String title = ((TextView) findViewById(R.id.tvTitle)).getText().toString();
-        String entry = title + "|" + currentUri;
+        String entry = Prefs.encodeFavorite(title, currentUri);
         boolean added;
         // v3.0-tv: favourites are an ordered list now — pinning
         // APPENDS at the end (first pinned = first shown),
         // unpinning removes just that entry and keeps the
         // rest in place.
-        if (prefs.isFavorite(entry)) {
-            prefs.removeFavorite(entry);
+        if (prefs.isFavoriteUri(currentUri)) {
+            prefs.removeFavoriteUri(currentUri);
             added = false;
         } else {
             prefs.addFavorite(entry);
@@ -106,8 +106,7 @@ abstract class BrowserActionsChunk extends BrowserLifecycleChunk {
     protected void updatePinButton() {
         android.widget.ImageButton star = findViewById(R.id.btnPin);
         if (star == null || currentUri == null) return;
-        String title = ((TextView) findViewById(R.id.tvTitle)).getText().toString();
-        boolean pinned = new Prefs(this).isFavorite(title + "|" + currentUri);
+        boolean pinned = new Prefs(this).isFavoriteUri(currentUri);
         star.setImageResource(pinned ? R.drawable.ic_star : R.drawable.ic_star_outline);
         star.setContentDescription(pinned ? "Remove from favorites" : "Pin to home");
     }
@@ -198,14 +197,15 @@ abstract class BrowserActionsChunk extends BrowserLifecycleChunk {
             playback.returningFromPlayerUri = null;
         }
         if (selection != null) selection.purgeHost(normalized);
-        DataWipe.forgetLoginNow(this, host, null);
+        final java.util.Set<String> forgetAliases =
+                DataWipe.forgetLoginNow(this, host, null);
         if (adapter != null) adapter.setItems(new ArrayList<MediaItem>());
         Toast.makeText(this, getString(R.string.v450_forgotten_toast, host),
                 Toast.LENGTH_LONG).show();
         load();
         new Thread(new Runnable() {
             @Override public void run() {
-                DataWipe.purgeHost(BrowserActionsChunk.this, host);
+                DataWipe.purgeHost(BrowserActionsChunk.this, host, forgetAliases);
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         if (isFinishing() || isDestroyed()) return;

@@ -129,10 +129,16 @@ public class FileDeleter  extends FileDeleteRunChunk {
             return false;
         }
         if (item.uri.equals(folderUri)) return false;
+        // D1: encoded/raw dot segments never delete, on either side.
+        if (FileOps.hasDotSegment(item.uri) || FileOps.hasDotSegment(folderUri)) {
+            return false;
+        }
         try {
             if (item.isSmb) {
-                String folder = folderUri.endsWith("/") ? folderUri : folderUri + "/";
-                return item.uri.startsWith(folder);
+                // Normalized segment-aware containment (decoded,
+                // case-folded), not a raw prefix: "share2" is not
+                // inside "share", and "%2e%2e" cannot climb out.
+                return FileOps.isStrictlyInside(item.uri, folderUri);
             }
             File folder = new File(folderUri);
             File file = new File(item.uri);

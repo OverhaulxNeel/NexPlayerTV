@@ -12,7 +12,6 @@
     <string name="audio_sleep_hint">Minutes (1–1440)</string>
     <string name="audio_sleep_turn_off">Turn off</string>
     <string name="audio_sleep_invalid">Enter a whole number from 1 to 1440</string>
-    <string name="audio_sleep_not_active">Playback is not active</string>
     <string name="audio_sleep_desc_off">Sleep timer</string>
     <string name="audio_sleep_desc_on">Sleep timer, about %1$d minutes remaining. Tap to change or turn off</string>
 </resources>

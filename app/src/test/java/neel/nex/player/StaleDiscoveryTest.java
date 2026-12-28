@@ -41,13 +41,16 @@ public class StaleDiscoveryTest {
                 new SmbClient.SmbServer("NAS", "192.168.1.9"));
         List<SmbClient.SmbServer> out = SmbClient.mergeLiveAndSaved(
                 live, new HashSet<>(Arrays.asList("192.168.1.9", "nas", "")));
-        assertEquals(1, out.size());
+        // Dedupe is by address only: a saved name-host stays as
+        // its own row (a live name is attacker-controlled and
+        // must never suppress the saved row/login).
+        assertEquals(2, out.size());
     }
 
     @Test public void scanCachesLiveOnlyWhenAuthoritative() throws Exception {
         String src = read(
                 "src/main/java/neel/nex/player/SmbSetupListChunk.java");
-        assertTrue(src.contains("hasScanSubnet"));
+        assertTrue(src.contains("authoritative = result.complete"));
         assertTrue(src.contains(
                 "cacheServers(selfSmbSetupActivity(), live)"));
         assertTrue(src.contains("mergeLiveAndSaved(live, saved)"));

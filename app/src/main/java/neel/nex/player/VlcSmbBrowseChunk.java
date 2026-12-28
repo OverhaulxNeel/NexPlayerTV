@@ -138,17 +138,35 @@ abstract class VlcSmbBrowseChunk extends VlcSmbStateChunk {
             lastDialogShown = true;
             try {
                 String u = pendingUser;
-                if (!dialogAnswered && u != null && !u.isEmpty()) {
-                    // VLC's VlcLoginDialog posts the typed login with
-                    // store=true on OK; same call, same flag — the
-                    // keystore (see buildBrowseOptions) persists it.
+                // H1: answer ONLY a live, unexpired, current-
+                // generation pending login, and only when the
+                // dialog does not name a different host. Every
+                // other dialog on the shared instance (guest
+                // browse, stale/foreign dialog, second denial)
+                // is dismissed — never answered, never stored.
+                boolean usable = u != null && !u.isEmpty()
+                        && NetworkGuard.pendingLoginUsable(
+                                pendingArmedAtMs,
+                                System.currentTimeMillis(),
+                                PENDING_LOGIN_TTL_MS,
+                                pendingGeneration, PENDING_GEN.get(),
+                                dialogAnswered)
+                        && !NetworkGuard.dialogHostMismatch(
+                                dlg.getTitle(), dlg.getText(),
+                                pendingHost,
+                                SmbHostResolver.cachedIp(pendingHost));
+                if (usable) {
+                    // Single-use: consume before posting so a
+                    // second dialog in the same browse finds
+                    // nothing. store = Remember ticked only
+                    // (H4: session-only never persists).
                     dialogAnswered = true;
-                    dlg.postLogin(u, pendingPass == null ? "" : pendingPass, true);
+                    String pass = pendingPass == null ? "" : pendingPass;
+                    boolean store = pendingStore;
+                    pendingUser = "";
+                    pendingPass = "";
+                    dlg.postLogin(u, pass, store);
                 } else {
-                    // No credentials for this browse (guest attempt),
-                    // or already answered once and denied again:
-                    // dismiss so the parse fails fast instead of
-                    // looping on the same login forever.
                     dlg.dismiss();
                 }
             } catch (Exception ignored) {}
@@ -158,6 +176,64 @@ abstract class VlcSmbBrowseChunk extends VlcSmbStateChunk {
         @Override public void onCanceled(Dialog dlg) {}
         @Override public void onProgressUpdate(Dialog.ProgressDialog dlg) {}
     };
+
+    /** A sub-item the asked server may list: smb:// only, no
+     *  userinfo, no leading-zero host spelling, and the host is
+     *  the asked host or its proven name/IP alias (a recent
+     *  resolver lookup pairing the two). Anything else — a DFS
+     *  referral or a hostile server pointing the folder (and
+     *  the login that will open it) at another host — is
+     *  dropped, never listed. Pure apart from the resolver
+     *  cache read. Tested. */
+    static boolean subItemAllowed(String askedUri, String itemUri) {
+        if (askedUri == null || itemUri == null) return false;
+        if (!itemUri.regionMatches(true, 0, "smb://", 0, 6)) return false;
+        String rest = itemUri.substring(6);
+        int slash = rest.indexOf('/');
+        String authority = slash >= 0 ? rest.substring(0, slash) : rest;
+        if (authority.isEmpty() || authority.indexOf('@') >= 0) return false;
+        String asked = DataWipe.normalizeHost(askedUri);
+        String got = DataWipe.normalizeHost(itemUri);
+        if (asked.isEmpty() || got.isEmpty()) return false;
+        if (NetworkGuard.hasDotSegment(itemUri)) return false;
+        if (DlnaClient.hasLeadingZeroOctet(got)) return false;
+        boolean hostOk = asked.equals(got);
+        if (!hostOk) {
+            String askedIp = SmbHostResolver.cachedIp(asked);
+            if (askedIp != null && askedIp.equals(got)) hostOk = true;
+        }
+        if (!hostOk) {
+            String gotIp = SmbHostResolver.cachedIp(got);
+            hostOk = gotIp != null && gotIp.equals(asked);
+        }
+        if (!hostOk) return false;
+        // D1: the entry must also lie INSIDE the asked folder.
+        // A hostile server listing smb://host/share/%2e%2e/ (or a
+        // sibling folder) under an innocuous title would otherwise
+        // be displayed, and a later delete/copy would act outside
+        // the browsed folder. Dot segments are refused outright.
+        // Exception: browsing the server root enumerates shares —
+        // there the asked URI has no share segment yet, so any
+        // share entry on the asked host is inside by definition
+        // (host already bound above).
+        if (NetworkGuard.hasDotSegment(itemUri)) return false;
+        // Encoded separators (%2f/%5c) inside a segment are
+        // navigation to a downstream decoder, never a name.
+        String lowUri = itemUri.toLowerCase(java.util.Locale.ROOT);
+        if (lowUri.contains("%2f") || lowUri.contains("%5c")) return false;
+        if (isServerRoot(askedUri)) return true;
+        // Host-alias spellings (name vs IP) normalize differently;
+        // compare path containment after swapping the item host
+        // for the asked host when they differ.
+        String itemForCompare = itemUri;
+        if (!asked.equals(got)) {
+            int authSlash = itemUri.indexOf('/', 6);
+            if (authSlash < 0) return false;
+            itemForCompare = "smb://" + asked
+                    + itemUri.substring(authSlash);
+        }
+        return FileOps.isStrictlyInside(itemForCompare, askedUri);
+    }
 
     protected static boolean isServerRoot(String uri) {
         if (uri == null || !uri.startsWith("smb://")) return false;
@@ -199,15 +275,14 @@ abstract class VlcSmbBrowseChunk extends VlcSmbStateChunk {
         lastError = "";
         lastNativeDiagnosis = "";
         lastReachedServer = false;
+        lastTruncated = false;
         lastDialogShown = false;
         lastDialogError = "";
-        pendingUser = user == null ? "" : user;
-        pendingPass = pass == null ? "" : pass;
-        pendingHost = DataWipe.normalizeHost(smbUri);
-        dialogAnswered = false;
+        final String askedHost = DataWipe.normalizeHost(smbUri);
+        armPendingLogin(user, pass, askedHost, null);
 
         LibVLC lib = lib(ctx);
-        if (lib == null) return null;
+        if (lib == null) { clearPendingLogin(); return null; }
         // Bare URI — VLC never puts SMB credentials in a URL for
         // browsing (NetworkServerDialog disables the username field
         // for SMB); the login goes through the native dialog.
@@ -217,7 +292,10 @@ abstract class VlcSmbBrowseChunk extends VlcSmbStateChunk {
         // get the name back below. The login dialog sees the IP.
         final String askedUri = uri;
         uri = SmbHostResolver.ensureForVlc(uri);
-        pendingHost = DataWipe.normalizeHost(uri);
+        // Re-arm bound to the resolved spelling too, so the
+        // dialog host check and session-only test see both.
+        armPendingLogin(user, pass, DataWipe.normalizeHost(uri),
+                askedHost);
 
         final List<MediaItem> collected =
                 Collections.synchronizedList(new ArrayList<MediaItem>());
@@ -256,8 +334,27 @@ abstract class VlcSmbBrowseChunk extends VlcSmbStateChunk {
                             if (u == null) return;
                             String itemUri = SmbHostResolver.fromVlc(
                                     SmbClient.stripCredentials(u.toString()), askedUri);
+                            // Hostile/DFS redirect guard: only the
+                            // asked host (or its proven alias) may
+                            // list entries into this folder.
+                            if (!subItemAllowed(askedUri, itemUri)) return;
+                            if (collected.size() >= MAX_BROWSE_ENTRIES) {
+                                lastTruncated = true;
+                                return;
+                            }
                             int type = m.getType();
                             boolean isDir = type == IMedia.Type.Directory;
+                            // Items arriving proves auth already
+                            // succeeded: the pending login's job
+                            // is done, drop it (H1 window).
+                            if (!pendingUser.isEmpty()) {
+                                pendingUser = "";
+                                pendingPass = "";
+                            }
+                            // H2: a playlist file on a network
+                            // share can name arbitrary hosts/
+                            // schemes; never list it for play.
+                            if (!isDir && NetworkGuard.isPlaylistName(itemUri)) return;
                             String name = m.getMeta(IMedia.Meta.Title);
                             if (name == null || name.isEmpty()) name = VlcSmb.lastSegment(itemUri);
                             if (name == null || name.isEmpty()) return;
@@ -328,9 +425,18 @@ abstract class VlcSmbBrowseChunk extends VlcSmbStateChunk {
                 lastNativeDiagnosis = ("login dialog shown but not answered"
                         + (lastNativeDiagnosis.isEmpty() ? "" : "; " + lastNativeDiagnosis));
             }
-            pendingUser = "";
-            pendingPass = "";
-            pendingHost = "";
+            String resolvedHost = pendingHost;
+            clearPendingLogin();
+            // H4: a session-only login must not survive in
+            // libVLC's keystore (the access module stores on
+            // success even when postLogin store=false).
+            if (sessionOnlyHost(askedHost, resolvedHost)) {
+                java.util.Set<String> hosts = new java.util.HashSet<>();
+                if (!askedHost.isEmpty()) hosts.add(askedHost);
+                if (resolvedHost != null && !resolvedHost.isEmpty())
+                    hosts.add(resolvedHost);
+                VlcSmb.forgetStoredCredential(ctx, hosts, false);
+            }
         }
     }
 

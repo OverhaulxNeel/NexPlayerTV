@@ -453,10 +453,22 @@ public class ThumbnailLoader {
         synchronized (PENDING) { if (PENDING.get(key) == waiters) PENDING.remove(key); }
     }
 
+    /** Network frame key carries size but no mtime, so a
+     *  same-size replaced file would inherit the old frame
+     *  forever. Bound network disk frames by age. Pure. */
+    static final long NETWORK_FRAME_TTL_MS = 7L * 24 * 60 * 60_000L;
+
+    static boolean diskCacheUsable(boolean isSmb, long diskMtimeMs, long nowMs) {
+        if (!isSmb) return true;
+        return diskMtimeMs > 0 && nowMs >= diskMtimeMs
+                && nowMs - diskMtimeMs < NETWORK_FRAME_TTL_MS;
+    }
+
     private Bitmap generate(MediaItem item, String user, String pass, long gen) {
         try {
             File disk = diskFile(cacheKeyFor(item));
-            if (disk.exists()) {
+            if (disk.exists() && diskCacheUsable(item.isSmb,
+                    disk.lastModified(), System.currentTimeMillis())) {
                 Bitmap b = BitmapFactory.decodeFile(disk.getAbsolutePath());
                 // v8/v9: a previously cached BLACK or UNIFORM-GREY frame
                 // (e.g. the 1 s fade-in frame v7 cached forever, or
@@ -621,10 +633,12 @@ public class ThumbnailLoader {
     static String diskFileName(String uri) {
         String tag = DataWipe.tagForUri(uri);
         try {
-            MessageDigest md = MessageDigest.getInstance("MD5");
+            // SHA-256 (first 128 bits) instead of MD5 for the cache
+            // file name; old MD5-named frames regenerate once.
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] d = md.digest(uri.getBytes("UTF-8"));
             StringBuilder sb = new StringBuilder();
-            for (byte b : d) sb.append(String.format("%02x", b));
+            for (int i = 0; i < 16; i++) sb.append(String.format("%02x", d[i]));
             return sb.toString() + "." + tag + ".jpg";
         } catch (Exception e) {
             return String.valueOf(uri.hashCode()) + "." + tag + ".jpg";
@@ -633,10 +647,12 @@ public class ThumbnailLoader {
 
     private static void deleteTreeQuietly(File dir) {
         try {
+            // L28: unlink symlinks, never recurse through them.
+            if (FileOps.isSymlink(dir)) { dir.delete(); return; }
             File[] fs = dir.listFiles();
             if (fs != null) {
                 for (File f : fs) {
-                    if (f.isDirectory()) deleteTreeQuietly(f);
+                    if (!FileOps.isSymlink(f) && f.isDirectory()) deleteTreeQuietly(f);
                     else f.delete();
                 }
             }

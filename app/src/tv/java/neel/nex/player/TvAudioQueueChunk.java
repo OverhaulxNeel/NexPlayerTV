@@ -74,6 +74,9 @@ import java.util.ArrayList;
  */
 /** Chunk of TvAudioPlayerActivity. Behaviour-identical split. */
 abstract class TvAudioQueueChunk extends TvAudioEngineChunk {
+    /** Name-host URI already sent through background resolution
+     *  for this play attempt (no resolve loop on failure). */
+    private String nameResolveAttemptedFor;
     protected void applyQueueIntent(android.content.Intent intent) {
         if (intent == null || !intent.hasExtra(EXTRA_URI)) {
             showErrorDialog(getString(R.string.audio_playback_error));
@@ -152,8 +155,41 @@ abstract class TvAudioQueueChunk extends TvAudioEngineChunk {
         }
         updateTrackIndex();
         if (player == null || libVLC == null) return;
+        // Name-host SMB (cold cache): libVLC cannot resolve
+        // computer names, so resolve in background BEFORE Media,
+        // then re-enter — same as video (PlayerStartChunk). The
+        // old cache-only toVlc handed libVLC a raw name.
+        if (SmbHostResolver.needsNameResolution(playUri)
+                && !playUri.equals(nameResolveAttemptedFor)) {
+            nameResolveAttemptedFor = playUri;
+            final String askedUri = playUri;
+            final int askedIndex = index;
+            Thread resolve = new Thread(() -> {
+                if (SmbHostResolver.lookup == null) {
+                    try { new SmbClient(getApplicationContext()); }
+                    catch (Throwable ignored) { /* refused below */ }
+                }
+                SmbHostResolver.ensureForVlc(askedUri);
+                handler.post(() -> {
+                    if (stopped || isFinishing() || isDestroyed()) return;
+                    if (askedIndex != currentIndex
+                            || !askedUri.equals(playUri)) return;
+                    playTrack(askedIndex);
+                });
+            }, "nex-audio-name-resolve");
+            resolve.setDaemon(true);
+            resolve.start();
+            return;
+        }
+        String playable = SmbHostResolver.playableForVlc(playUri);
+        if (playable == null) {
+            showErrorDialog(getString(R.string.audio_playback_error));
+            return;
+        }
         try { player.stop(); } catch (Exception ignored) {}
-        Media media = new Media(libVLC, TvAudioMetadata.toUri(SmbHostResolver.toVlc(playUri)));
+        // Credentials ride the engine options; never in the URI.
+        Media media = new Media(libVLC, TvAudioMetadata.toUri(
+                SmbClient.stripCredentials(playable)));
         long resume = history.resumePosition(historyKey);
         if (resume > 0) {
             media.addOption(":start-time=" + (resume / 1000L));

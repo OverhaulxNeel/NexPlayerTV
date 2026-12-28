@@ -297,7 +297,7 @@ abstract class FileCopierStartChunk {
                     }).start();
                 } else {
                     FileCopierRunChunk.runCopy(activity, src, srcCreds, destFileUri, destIsSmb,
-                            destCreds, destTitle, smb, fSize, listener);
+                            destCreds, destTitle, smb, fSize, listener, false);
                 }            }
         });
     }
@@ -320,10 +320,10 @@ abstract class FileCopierStartChunk {
                 (choice, applyAll) -> {
                     if (choice == 0) {
                         FileCopierRunChunk.runCopy(activity, src, srcCreds, FileCopierBatchStartChunk.joinName(destFolderUri, src.name),
-                                destIsSmb, destCreds, destTitle, smb, size, listener);
+                                destIsSmb, destCreds, destTitle, smb, size, listener, true);
                     } else if (choice == 1) {
                         FileCopierRunChunk.runCopy(activity, src, srcCreds, FileCopierBatchStartChunk.joinName(destFolderUri, keepBothName),
-                                destIsSmb, destCreds, destTitle, smb, size, listener);
+                                destIsSmb, destCreds, destTitle, smb, size, listener, false);
                     } else {
                         listener.onCancelled();
                     }

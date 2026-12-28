@@ -5,24 +5,38 @@ import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.RouteInfo;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.PersistableBundle;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.security.MessageDigest;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
 
 /** Shared security helpers (test-build audit fixes): redaction,
- *  display sanitising, update-APK verification, private diagnostics
+ *  display sanitising, network identity for the credential
+ *  auto-probe gate, update-APK verification, private diagnostics
  *  storage and sensitive clipboard clips. */
 final class SecUtil {
     private SecUtil() {}
 
     // ------------------------------------------------------------ redaction
+    // Greedy to the LAST '@' before the path: a password holding
+    // a literal '@' (user:pa@ss@host) must not leave its tail
+    // ("ss@host") behind as a fragment.
     private static final Pattern USERINFO =
-            Pattern.compile("(?i)([a-z][a-z0-9+.-]*://)[^/@\\s\"']+@");
+            Pattern.compile("(?i)([a-z][a-z0-9+.-]*://)[^/\\s\"']+@");
     // Whole userinfo percent-encoded: user%3Apass%40host (the
     // colon and @ themselves encoded, password may carry %XX).
     private static final Pattern ENCODED_USERINFO = Pattern.compile(
@@ -33,15 +47,39 @@ final class SecUtil {
     // lines: location='user:pass%3Aword@host/share/file'. The
     // password may contain percent-escapes and extra colons.
     private static final Pattern BARE_USERINFO = Pattern.compile(
-            "(?<![\\w@.\\-])[A-Za-z0-9._~%+\\-]+:[^\\s/'\"@]+@"
+            "(?<![\\w@.\\-])[A-Za-z0-9._~%+\\-]+:[^\\s/'\"]+@"
                     + "(?=[A-Za-z0-9.\\-]+(?::\\d+)?(?:[/\\s\"']|$))");
     // Bare username-only userinfo: user@host/share.
     private static final Pattern BARE_USER = Pattern.compile(
             "(?<![\\w@.\\-])[A-Za-z0-9._~%+\\-]+@"
                     + "(?=[A-Za-z0-9.\\-]+(?::\\d+)?/)");
+    // Option forms: --smb-pwd=, -smb-user= and the per-media
+    // :smb-pwd= / :smb-user= libVLC prints; password=/pwd: pairs.
+    // A quoted value is consumed to its closing quote; an
+    // unquoted one to end-of-line, because a password may itself
+    // contain spaces ("password: my pass phrase") and stopping
+    // at the first space would leak the rest. Over-redacting
+    // the tail of a diagnostic line is the safe side.
     private static final Pattern PWD_OPT =
-            Pattern.compile("(?i)(--?smb-(?:pwd|user|domain)=|password\\s*[:=]\\s*|pwd\\s*[:=]\\s*)"
-                    + "(?:\"[^\"]*\"|'[^']*'|[^\\s\"',;]+)");
+            Pattern.compile("(?i)([:\\-]{0,2}smb-(?:pwd|user|domain)=|password\\s*[:=]\\s*|pwd\\s*[:=]\\s*)"
+                    + "(?:\"[^\"]*\"|'[^']*'"
+                    // Unquoted: to end of line, but stop before a
+                    // following option so its quoted value is
+                    // matched (and redacted) as its own pair.
+                    + "|(?:(?!\\s+(?:--?smb-|:smb-|password\\s*[:=]|pwd\\s*[:=]))"
+                    + "[^\\r\\n\"'])*)");
+    // JSON pairs: {"password":"..."} / {"smb-user": "..."} —
+    // the quoted key defeats the plain password pattern above.
+    private static final Pattern JSON_SECRET = Pattern.compile(
+            "(?i)(\"(?:password|pwd|smb-pwd|smb-user|token|access[-_]?token"
+                    + "|api[-_]?key|secret)\"\\s*:\\s*)"
+                    + "(?:\"(?:[^\"\\\\]|\\\\.)*\"|[^,}\\s]+)");
+    // D15: token/secret/api-key pairs (token=..., api_key: ...,
+    // secret=...). Quoted to its quote, unquoted to end of line.
+    private static final Pattern SECRET_OPT =
+            Pattern.compile("(?i)((?:access[-_]?)?token\\s*[:=]\\s*"
+                    + "|api[-_]?key\\s*[:=]\\s*|secret\\s*[:=]\\s*)"
+                    + "(?:\"[^\"]*\"|'[^']*'|[^\\r\\n\"']*)");
     private static final Pattern AUTH =
             Pattern.compile("(?i)(authorization\\s*:\\s*)[^\\s\"',;]+(\\s+[^\\s\"',;]+)?");
 
@@ -55,7 +93,9 @@ final class SecUtil {
     static String redact(String s) {
         if (s == null) return "";
         String out = AUTH.matcher(s).replaceAll("$1[redacted]");
+        out = JSON_SECRET.matcher(out).replaceAll("$1\"[redacted]\"");
         out = PWD_OPT.matcher(out).replaceAll("$1[redacted]");
+        out = SECRET_OPT.matcher(out).replaceAll("$1[redacted]");
         out = ENCODED_USERINFO.matcher(out).replaceAll("[redacted]@");
         out = USERINFO.matcher(out).replaceAll("$1[redacted]@");
         out = BARE_USERINFO.matcher(out).replaceAll("[redacted]@");
@@ -248,19 +288,233 @@ final class SecUtil {
     }
 
 
-    // ------------------------------------------------- home-network gate
-    // Automatic use of a saved SMB login (thumbnail/metadata,
-    // copy/delete/rename saved fallback, existence probe) only on
-    // the network where the user last explicitly connected:
-    // recorded default-gateway IP + MAC must both equal the
-    // current ones. Unknown on either side = not trusted (the
-    // caller prompts/skips; explicit user connect always works
-    // and re-records). No SSID, no location permission: gateway
-    // from the default route (Wi-Fi or Ethernet), MAC from ARP.
-    private static final String HOME_PREFS = "nex_home_gate";
+    // ------------------------------------------------- network identity
+    /** Current network identity "gatewayIp|gatewayMac", or null when
+     *  it cannot be established. Gateway from the default route /
+     *  DHCP info; MAC from /proc/net/arp. No location permission,
+     *  no SSID. A null identity means "unknown network" — callers
+     *  must not auto-send credentials. */
+    static String currentNetworkIdentity(Context ctx) {
+        return currentNetworkIdentity(ctx, false);
+    }
 
-    /** Pure decision, unit-tested: trusted only when recorded and
-     *  current gateway IP and MAC are all known and equal. */
+    /** @param probeGateway when the ARP table has no gateway
+     *  entry yet, touch the gateway once (TCP only, no login)
+     *  so the kernel resolves its MAC, then re-read. Only the
+     *  record path pays this; the auto-auth check never blocks
+     *  on it. A still-unknown MAC means identity unknown —
+     *  never a weaker IP-only identity, and never written over
+     *  a good recorded one. */
+    private static String currentNetworkIdentity(Context ctx,
+                                                 boolean probeGateway) {
+        try {
+            String gw = defaultGateway(ctx);
+            if (gw == null || gw.isEmpty() || "0.0.0.0".equals(gw)) return null;
+            String mac = arpMacFor(gw);
+            if ((mac == null || mac.isEmpty()
+                    || "00:00:00:00:00:00".equals(mac)) && probeGateway) {
+                tcpProbe(gw, 250);
+                mac = arpMacFor(gw);
+            }
+            if (mac == null || mac.isEmpty()
+                    || "00:00:00:00:00:00".equals(mac)) return null;
+            return gw + "|" + mac.toLowerCase(java.util.Locale.US);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String defaultGateway(Context ctx) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager)
+                    ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null && Build.VERSION.SDK_INT >= 23) {
+                Network n = cm.getActiveNetwork();
+                LinkProperties lp = n == null ? null : cm.getLinkProperties(n);
+                if (lp != null) {
+                    for (RouteInfo r : lp.getRoutes()) {
+                        if (r.isDefaultRoute() && r.getGateway() != null) {
+                            String g = r.getGateway().getHostAddress();
+                            if (g != null && g.indexOf(':') < 0) return g;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        try {
+            WifiManager wm = (WifiManager) ctx.getApplicationContext()
+                    .getSystemService(Context.WIFI_SERVICE);
+            if (wm != null && wm.getDhcpInfo() != null) {
+                int g = wm.getDhcpInfo().gateway;
+                if (g != 0) {
+                    return (g & 0xff) + "." + ((g >> 8) & 0xff) + "."
+                            + ((g >> 16) & 0xff) + "." + ((g >> 24) & 0xff);
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private static String arpMacFor(String ip) {
+        BufferedReader br = null;
+        try {
+            br = new BufferedReader(new FileReader("/proc/net/arp"));
+            String line;
+            boolean first = true;
+            while ((line = br.readLine()) != null) {
+                if (first) { first = false; continue; }
+                String[] p = line.trim().split("\\s+");
+                // IP, HW type, Flags, HW address, Mask, Device
+                if (p.length >= 4 && ip.equals(p[0])) return p[3];
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (br != null) try { br.close(); } catch (Exception ignored) {}
+        }
+        return null;
+    }
+
+    /** True only when this host was recorded (by a user-initiated
+     *  connect) on the SAME network identity as now. Unknown saved
+     *  or current identity = not trusted for automatic credential
+     *  use; the user tapping the item is always allowed. */
+    static boolean trustedForAutoAuth(Context ctx, String host) {
+        try {
+            String saved = new Prefs(ctx).netIdentityFor(host);
+            if (saved == null || saved.isEmpty()) return false;
+            String now = currentNetworkIdentity(ctx);
+            return now != null && now.equals(saved);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** True only when BOTH identities are known and differ:
+     *  the phone is provably on a different network than the
+     *  one this host was trusted on. Unknown either side is
+     *  NOT different (a held login in an open folder must not
+     *  be dropped just because the MAC is unreadable). */
+    static boolean identityKnownDifferent(Context ctx, String host) {
+        try {
+            String saved = new Prefs(ctx).netIdentityFor(host);
+            if (saved == null || saved.isEmpty()) return false;
+            String now = currentNetworkIdentity(ctx);
+            return now != null && !now.equals(saved);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Record the current network identity for a host. Call ONLY
+     *  once a user-initiated connect has PROVEN itself (a share/
+     *  folder listing succeeded with a login) — never on tap,
+     *  never from an automatic probe or a resume re-listing: a
+     *  hostile LAN tap or a failed connect must not poison or
+     *  overwrite the trusted identity. Unknown identity now
+     *  records nothing (the previous good one stands). */
+    static void recordNetworkIdentity(Context ctx, String host) {
+        recordNetworkIdentity(ctx, host, false);
+    }
+
+    /** A5(ii): an existing trusted identity is never silently
+     *  overwritten by a saved-login tap that proved itself on
+     *  another network (attacker server at the same address
+     *  accepting the harvested login). Only an explicit typed
+     *  sign-in (allowOverwrite) re-trusts a new network; a
+     *  first record (none saved) always lands. */
+    static void recordNetworkIdentity(Context ctx, String host,
+                                      boolean allowOverwrite) {
+        try {
+            String now = currentNetworkIdentity(ctx, true);
+            if (now == null || host == null || host.isEmpty()) return;
+            Prefs prefs = new Prefs(ctx);
+            String saved = prefs.netIdentityFor(host);
+            if (!allowOverwrite && saved != null && !saved.isEmpty()
+                    && !saved.equals(now)) return;
+            prefs.setNetIdentityFor(host, now);
+        } catch (Exception ignored) {}
+    }
+
+    // ---- record-on-proof arming ----
+    // A user tap (server row, manual CONNECT, Continue/favourite
+    // card, sign-in answer) ARMS a one-shot record for that host;
+    // the proven-listing success path consumes it. A failed
+    // listing disarms it, so a later automatic resume success
+    // cannot record a network the user never chose. Process-
+    // local on purpose: an arm must not survive a restart.
+    private static final java.util.Map<String, Long> ARMED_IDENTITY =
+            java.util.Collections.synchronizedMap(
+                    new java.util.HashMap<String, Long>());
+    /** Hosts whose arm came from an explicit typed sign-in —
+     *  the only arm allowed to replace a trusted identity. */
+    private static final java.util.Set<String> ARMED_EXPLICIT =
+            java.util.Collections.synchronizedSet(
+                    new java.util.HashSet<String>());
+    /** An arm older than this is stale (the user may have moved
+     *  networks since the tap) and records nothing. */
+    static final long ARM_TTL_MS = 10 * 60_000L;
+
+    static void armIdentityRecord(String host) {
+        String h = DataWipe.normalizeHost(host);
+        if (!h.isEmpty()) {
+            ARMED_IDENTITY.put(h, System.currentTimeMillis());
+            ARMED_EXPLICIT.remove(h);
+        }
+    }
+
+    /** Arm from an explicit typed sign-in (user just entered
+     *  the password for this host): may replace the trusted
+     *  identity on proof — the legitimate network-move path. */
+    static void armIdentityRecordExplicit(String host) {
+        String h = DataWipe.normalizeHost(host);
+        if (!h.isEmpty()) {
+            ARMED_IDENTITY.put(h, System.currentTimeMillis());
+            ARMED_EXPLICIT.add(h);
+        }
+    }
+
+    /** Listing for this host just proved itself: record iff a
+     *  user-initiated connect armed it recently. Always disarms. */
+    static void recordIdentityIfArmed(Context ctx, String host) {
+        String h = DataWipe.normalizeHost(host);
+        if (h.isEmpty()) return;
+        Long at = ARMED_IDENTITY.remove(h);
+        boolean explicit = ARMED_EXPLICIT.remove(h);
+        if (at != null && SmbHostResolver.isFresh(
+                at, System.currentTimeMillis(), ARM_TTL_MS)) {
+            recordNetworkIdentity(ctx, host, explicit);
+        }
+    }
+
+    /** Listing failed (or was abandoned): the arm dies with it. */
+    static void disarmIdentityRecord(String host) {
+        String h = DataWipe.normalizeHost(host);
+        if (!h.isEmpty()) {
+            ARMED_IDENTITY.remove(h);
+            ARMED_EXPLICIT.remove(h);
+        }
+    }
+
+    /** TCP-only reachability probe (no credentials, no SMB
+     *  negotiation): true when something accepts on host:445. */
+    static boolean tcpProbe(String host, int timeoutMs) {
+        Socket s = null;
+        try {
+            InetAddress addr = InetAddress.getByName(host);
+            s = new Socket();
+            s.connect(new InetSocketAddress(addr, 445), timeoutMs);
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (s != null) try { s.close(); } catch (Exception ignored) {}
+        }
+    }
+
+
+    // Pure identity helpers (TV 7.0.3, kept): the per-host
+    // record above stores "gatewayIp|gatewayMac"; these parse
+    // and compare the halves.
     static boolean identityMatches(String recIp, String recMac,
                                    String curIp, String curMac) {
         String rMac = normalizeMac(recMac), cMac = normalizeMac(curMac);
@@ -288,97 +542,6 @@ final class SecUtil {
             }
         }
         return null;
-    }
-
-    /** Current default-gateway IP (Ethernet or Wi-Fi), or null. */
-    static String currentGatewayIp(Context ctx) {
-        try {
-            android.net.ConnectivityManager cm =
-                    (android.net.ConnectivityManager) ctx
-                            .getApplicationContext().getSystemService(
-                                    Context.CONNECTIVITY_SERVICE);
-            if (cm != null) {
-                android.net.Network net = cm.getActiveNetwork();
-                android.net.LinkProperties lp = net == null ? null
-                        : cm.getLinkProperties(net);
-                if (lp != null) {
-                    for (android.net.RouteInfo r : lp.getRoutes()) {
-                        if (r.isDefaultRoute() && r.getGateway() != null
-                                && r.getGateway() instanceof java.net.Inet4Address) {
-                            return r.getGateway().getHostAddress();
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
-        // Wi-Fi DHCP fallback (same source as SmbScanChunk).
-        try {
-            android.net.wifi.WifiManager wm =
-                    (android.net.wifi.WifiManager) ctx
-                            .getApplicationContext().getSystemService(
-                                    Context.WIFI_SERVICE);
-            if (wm != null) {
-                android.net.DhcpInfo d = wm.getDhcpInfo();
-                if (d != null && d.gateway != 0) {
-                    int g = d.gateway;
-                    return (g & 0xff) + "." + ((g >> 8) & 0xff) + "."
-                            + ((g >> 16) & 0xff) + "." + ((g >> 24) & 0xff);
-                }
-            }
-        } catch (Exception ignored) {}
-        return null;
-    }
-
-    private static String currentGatewayMac(String gatewayIp) {
-        if (gatewayIp == null) return null;
-        try {
-            java.io.BufferedReader br = new java.io.BufferedReader(
-                    new java.io.FileReader("/proc/net/arp"));
-            try {
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = br.readLine()) != null) {
-                    sb.append(line).append('\n');
-                }
-                return parseArpMac(sb.toString(), gatewayIp);
-            } finally { br.close(); }
-        } catch (Exception ignored) {
-            return null; // MAC unavailable = unknown, never trusted
-        }
-    }
-
-    /** True only on the recorded home network (see above). */
-    static boolean trustedForAutoAuth(Context ctx) {
-        if (ctx == null) return false;
-        try {
-            android.content.SharedPreferences sp = ctx
-                    .getApplicationContext().getSharedPreferences(
-                            HOME_PREFS, Context.MODE_PRIVATE);
-            String curIp = currentGatewayIp(ctx);
-            return identityMatches(sp.getString("gw_ip", null),
-                    sp.getString("gw_mac", null),
-                    curIp, currentGatewayMac(curIp));
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
-
-    /** Record the current network identity. Call ONLY from an
-     *  explicit user connect (sign-in Connect, manual CONNECT,
-     *  saved-server/favourite tap) — never from a scan, probe,
-     *  thumbnail or any automatic path, or the gate trusts
-     *  whatever network the TV happens to be on. */
-    static void recordHomeIdentity(Context ctx) {
-        if (ctx == null) return;
-        try {
-            String ip = currentGatewayIp(ctx);
-            if (ip == null) return;
-            ctx.getApplicationContext().getSharedPreferences(
-                    HOME_PREFS, Context.MODE_PRIVATE).edit()
-                    .putString("gw_ip", ip)
-                    .putString("gw_mac", currentGatewayMac(ip))
-                    .apply();
-        } catch (Exception ignored) {}
     }
 
     /** VAPT: screens and dialogs where a password or API key is typed.

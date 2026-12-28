@@ -146,6 +146,10 @@ abstract class FileCopierBatchStartChunk extends FileCopierTransferChunk {
             return false;
         }
         if (item.uri.equals(folderUri)) return false;
+        // D1: dot segments (raw or %2e-encoded) refused at every
+        // file-op entry point, copy included.
+        if (FileOps.hasDotSegment(item.uri)
+                || FileOps.hasDotSegment(folderUri)) return false;
         try {
             if (item.isSmb) {
                 // Segment-aware (decoded, dot-resolved), not a raw
@@ -240,7 +244,7 @@ abstract class FileCopierBatchStartChunk extends FileCopierTransferChunk {
     // flow above (startCopy / prepareAndCopy / runCopy) is
     // untouched — the batch path reuses only its stateless helpers
     // (resolveCreds, joinName, sameFile, firstFreeName,
-    // classifyError, deletePartial).
+    // classifyError).
     // ---------------------------------------------------------------
 
     /** v2.5-phone: result of a batch copy (several items at once,
@@ -282,6 +286,9 @@ abstract class FileCopierBatchStartChunk extends FileCopierTransferChunk {
         /** 4.1: files in the whole batch (folders walked) and how many
          *  have been reached — "Now: name · 2 of 3", "Apply to all (n more)". */
         int filesTotal, filesDone;
+        /** This batch's own source URIs: destinations inside
+         *  them are this batch's business, not a race (D4). */
+        java.util.List<String> batchSrcUris;
     }
 
     /** v2.5-phone: one prepared batch item — sized (and, for a
@@ -410,8 +417,18 @@ abstract class FileCopierBatchStartChunk extends FileCopierTransferChunk {
         // delete step.
         java.util.List<String> srcUris = new java.util.ArrayList<>();
         for (MediaItem it : items) srcUris.add(it.uri);
-        TvTransferState.registerInFlight(srcUris);
+        // D4: refuse a second transfer over an in-flight source
+        // instead of interleaving with it.
+        if (!TvTransferState.tryRegisterInFlight(srcUris)) {
+            progress.dismiss();
+            android.widget.Toast.makeText(activity,
+                    "Those files are already being copied — wait for "
+                            + "that transfer to finish.",
+                    android.widget.Toast.LENGTH_LONG).show();
+            return false;
+        }
         final CopyPolicy policy = new CopyPolicy();
+        policy.batchSrcUris = srcUris;
         new Thread(new Runnable() {
             @Override public void run() {
                 FileCopierBatchChunk.runBatchCopy(activity, items, srcFolderUri, srcCreds,

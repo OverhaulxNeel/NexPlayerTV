@@ -18,8 +18,19 @@ final class NexLog {
     }
 
     static void survived(String what, Throwable t) {
+        survived(TAG, what, t);
+    }
+
+    static void note(String tag, String what) {
+        Log.w(tag, SecUtil.redact(what));
+    }
+
+    static void survived(String tag, String what, Throwable t) {
         // Redacted message only — a stack trace can carry a
         // credential-bearing URI in an exception message.
-        Log.w(TAG, SecUtil.redact(what) + ": " + SecUtil.redactError(t));
+        // D7: ALL throwable logging goes through here; raw
+        // Log.w/e(tag, msg, throwable) prints the stack
+        // trace (and its messages) unredacted.
+        Log.w(tag, SecUtil.redact(what) + ": " + SecUtil.redactError(t));
     }
 }

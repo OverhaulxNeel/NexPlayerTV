@@ -7,5 +7,4 @@
          overlay keeps the phone's wording untouched while About on
          TV now says Dimm. Do NOT edit the shared string to say Dimm
          — that would make the phone's About wrong instead. -->
-    <string name="about_text">Powered by VLC (libVLC) — all VLC codecs, subtitles and network playback included.\n\nWhite theme by default, Dimm theme in Settings.</string>
 </resources>

@@ -44,7 +44,8 @@ abstract class FileCopierRunChunk extends FileCopierStartChunk {
                                 Creds srcCreds, final String destFileUri,
                                 final boolean destIsSmb, final Creds destCreds,
                                 final String destTitle, final SmbClient smb,
-                                final long size, final Listener listener) {
+                                final long size, final Listener listener,
+                                final boolean overwriteAllowed) {
         // Safety net only: the conflict dialog always carries the
         // resolved source login through, and startCopy refuses an
         // SMB copy with no login at all — so this should never fire.
@@ -58,6 +59,15 @@ abstract class FileCopierRunChunk extends FileCopierStartChunk {
             }
         }
         final Creds fSrcCreds = srcCreds;
+        // D4: refuse when source or destination already has a
+        // transfer in flight (same-destination interleave).
+        if (!TvTransferState.tryRegisterInFlight(
+                java.util.Arrays.asList(src.uri, destFileUri))) {
+            FileCopier.failOnUi(activity, listener,
+                    "That file is already being copied — wait for "
+                            + "that transfer to finish.");
+            return;
+        }
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         // 4.1 Phase 4: the design's progress sheet (§4.14). Hide keeps
         // the copy going; only Cancel (or the notification) stops it.
@@ -66,8 +76,7 @@ abstract class FileCopierRunChunk extends FileCopierStartChunk {
         progress.setNow(activity.getString(R.string.copy_sheet_now, src.name, 1, 1));
         progress.setIndeterminate(size <= 0);
         progress.show();
-        TvTransferState.registerInFlight(src.uri);
-        TvTransferState.registerInFlight(destFileUri);
+        // src+dest registered atomically above (tryRegisterInFlight).
         new Thread(new Runnable() {
             @Override public void run() {
                 final java.util.concurrent.atomic.AtomicLong copied =
@@ -78,19 +87,37 @@ abstract class FileCopierRunChunk extends FileCopierStartChunk {
                 // the screen is off. It is stopped in the completion
                 // block below, on every path.
                 TvTransferState.begin(activity.getApplicationContext());
-                String failure = FileCopierTransferChunk.transferFile(activity, src, fSrcCreds, destFileUri,
-                        destIsSmb, destCreds, smb, cancelled, copied, size, progress, size);
+                final java.util.concurrent.atomic.AtomicBoolean transferEnded =
+                        new java.util.concurrent.atomic.AtomicBoolean(false);
+                String failure;
+                try {
+                    failure = FileCopierTransferChunk.transferFile(activity, src, fSrcCreds, destFileUri,
+                            destIsSmb, destCreds, smb, cancelled, copied, size, progress, size,
+                            overwriteAllowed);
+                } catch (Throwable t) {
+                    // An exception escaping the transfer must not
+                    // leak the wake/Wi-Fi locks or the registry.
+                    failure = "Copy failed: " + t.getClass().getSimpleName();
+                } finally {
+                    TvTransferState.endOnce(activity.getApplicationContext(),
+                            transferEnded);
+                    // Unregister here, not only on the UI thread: a
+                    // destroyed activity must not leak the registry.
+                    TvTransferState.unregisterInFlight(src.uri);
+                    TvTransferState.unregisterInFlight(destFileUri);
+                }
                 final boolean wasCancelled = FileCopier.isCancelled(cancelled);
                 final String fail = failure;
                 FileCopier.runOnUi(activity, new Runnable() {
                     public void run() {
                         try { progress.dismiss(); } catch (Exception ignored) {}
-                        TvTransferState.end(activity.getApplicationContext());
-                        TvTransferState.unregisterInFlight(src.uri);
-                        TvTransferState.unregisterInFlight(destFileUri);
+                        TvTransferState.endOnce(activity.getApplicationContext(),
+                                transferEnded);
                         if (wasCancelled || fail != null) {
-                            // Never leave a partial file behind.
-                            FileCopierTransferChunk.deletePartial(activity, smb, destFileUri, destIsSmb, destCreds);
+                            // D2: temp already removed by the transfer;
+                            // destination was never touched, so nothing
+                            // is deleted here (an overwrite target must
+                            // survive a failed copy).
                             // v3.4.1-phone: the activity may have
                             // been destroyed while the copy ran in
                             // the background — a Toast/AlertDialog on

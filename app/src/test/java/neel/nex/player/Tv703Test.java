@@ -36,12 +36,13 @@ public class Tv703Test {
     @Test public void homeGatePins() throws Exception {
         String sec = read("src/main/java/neel/nex/player/SecUtil.java");
         assertTrue(sec.contains("trustedForAutoAuth"));
-        assertTrue(sec.contains("recordHomeIdentity"));
+        assertTrue(sec.contains("recordIdentityIfArmed"));
+        assertFalse(sec.contains("recordHomeIdentity"));
         String prefs = read("src/main/java/neel/nex/player/PrefsServersChunk.java");
         assertFalse(prefs.contains("recordNetworkIdentity"));
         String signIn = read("src/main/java/neel/nex/player/BrowserSignInChunk.java");
         assertFalse(signIn.contains("recordNetworkIdentity"));
         String setup = read("src/main/java/neel/nex/player/SmbSetupCredsChunk.java");
-        assertTrue(setup.contains("recordHomeIdentity"));
+        assertTrue(setup.contains("armIdentityRecord"));
     }
 }

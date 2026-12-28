@@ -226,7 +226,6 @@ public class SmbSetupActivity extends SmbSetupCredsChunk {
                 ThemeHelper.drawableName(this, unfocusedName), "drawable", getPackageName());
         v.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override public void onFocusChange(View view, boolean hasFocus) {
-                android.util.Log.d("NexTv6Focus", label + " focus=" + hasFocus);
                 int id = hasFocus ? focusedId : unfocusedId;
                 if (id != 0) view.setBackgroundResource(id);
             }

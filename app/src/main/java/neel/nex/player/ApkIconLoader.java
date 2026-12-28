@@ -292,6 +292,7 @@ final class ApkIconLoader {
                     && b.getHeight() > 0 && b.getHeight() <= ICON_PX * 2) {
                 return b;
             }
+            if (b != null) b.recycle();
             disk.delete(); // corrupt cache entry: re-extract below
         }
         Bitmap bmp;
@@ -426,10 +427,12 @@ final class ApkIconLoader {
 
     private static void deleteTreeQuietly(File dir) {
         try {
+            // L28: unlink symlinks, never recurse through them.
+            if (FileOps.isSymlink(dir)) { dir.delete(); return; }
             File[] fs = dir.listFiles();
             if (fs != null) {
                 for (File f : fs) {
-                    if (f.isDirectory()) deleteTreeQuietly(f);
+                    if (!FileOps.isSymlink(f) && f.isDirectory()) deleteTreeQuietly(f);
                     else f.delete();
                 }
             }

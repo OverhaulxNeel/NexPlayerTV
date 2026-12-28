@@ -169,7 +169,10 @@ abstract class SmbStateChunk {
             b.append("\n  caused by: ").append(cause.getClass().getName())
                     .append(cm == null ? "" : ": " + cm);
         }
-        return b.toString();
+        // D7: this text is Log.e'd and stored for the
+        // diagnostics file — redact credentials centrally
+        // so no caller can leak them.
+        return SecUtil.redact(b.toString());
     }
 
     /** v1.5: last .apk merge (JCIFS folder listing) outcome, for the
@@ -282,6 +285,11 @@ abstract class SmbStateChunk {
      *  of dead-ending. Set only by the direct-share step below. */
     protected volatile boolean lastNeedsShareName = false;
     public boolean lastNeedsShareName() { return lastNeedsShareName; }
+    /** True when the last browse hit the entry cap and the list
+     *  shown is the first MAX_BROWSE_ENTRIES only — the UI says
+     *  so instead of silently truncating. */
+    protected volatile boolean lastListTruncated = false;
+    public boolean lastListTruncated() { return lastListTruncated; }
     /** v14: NO per-attempt timeouts, NO whole-chain deadlines.
      *  VLC waits indefinitely on a browse (parseAsync timeout 0)
      *  and ends it on the EndReached event; the only bound is

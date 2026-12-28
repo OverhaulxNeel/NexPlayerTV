@@ -140,7 +140,7 @@ abstract class ApkPromptChunk extends ApkDiagChunk {
                             size = new File(item.uri).length();
                         } catch (Exception e) {
                             diag("Size check (local file): FAILED — " + errText(e));
-                            Log.w(TAG, "APK stat failed for " + item.name + ": " + errText(e));
+                            NexLog.note(TAG, "APK stat failed: " + errText(e));
                         }
                     } else if (creds != null) {
                         try {
@@ -154,7 +154,7 @@ abstract class ApkPromptChunk extends ApkDiagChunk {
                             // only — JCIFS messages never contain the
                             // password).
                             diag("Size check (as listed, login " + creds.source + "): FAILED — " + errText(e));
-                            Log.w(TAG, "APK stat failed for " + item.name + ": " + errText(e));
+                            NexLog.note(TAG, "APK stat failed: " + errText(e));
                         }
                     } else {
                         diag("Size check: skipped — no login on file");

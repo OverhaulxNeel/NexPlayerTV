@@ -104,6 +104,7 @@ abstract class PrefsKeysChunk {
     // v10: servers found by earlier scans, for instant discovery.
     // Entries "name|ip" — shown immediately while a fresh scan runs.
     public static final String KEY_CACHED_SERVERS = "cached_servers";
+    public static final String KEY_CACHED_SERVERS_AT = "cached_servers_at"; // ms epoch of last complete-scan cache write
     public static final String KEY_PREFERRED_SERVER = "preferred_server"; // address of the last successfully listed server — sorted first, never hardcoded
     public static final String KEY_SAVED_SHARES = "saved_shares"; // entries "host|share" — share names the USER typed, one per server
 

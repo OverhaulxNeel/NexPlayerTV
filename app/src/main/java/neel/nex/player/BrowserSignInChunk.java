@@ -57,7 +57,9 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
                                                     boolean remember) {
                         // Answered: the forget marker never asks again.
                         DataWipe.clearForgotten(host);
-                        SecUtil.recordHomeIdentity(BrowserSignInChunk.this);
+                        // Explicit typed sign-in: arm record-on-proof;
+                        // the listing it opens records on success.
+                        SecUtil.armIdentityRecordExplicit(host);
                         smbUser = user;
                         smbPass = pass; // never trimmed (helper)
                         credGen = DataWipe.generation();
@@ -205,14 +207,16 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
                 } catch (Throwable t) {
                     shares = new ArrayList<>();
                     err = getString(R.string.browser_listing_failed);
-                    diag = "unexpected error: " + String.valueOf(t.getMessage());
+                    diag = "unexpected error: " + SecUtil.redactError(t);
                 }
                 final List<String> fShares = shares;
                 final String fErr = err;
                 final String fDiag = diag;
                 final List<MediaItem> items = new ArrayList<>();
                 for (String s : fShares) {
-                    items.add(new MediaItem(s, "smb://" + host + "/" + s + "/", true, true, 0));
+                    if (!NetworkGuard.validShareName(s)) continue;
+                    items.add(new MediaItem(s, "smb://" + host + "/"
+                            + NetworkGuard.encodeSegment(s) + "/", true, true, 0));
                 }
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
@@ -237,9 +241,27 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
                             if (!fUser.isEmpty()) {
                                 new Prefs(BrowserSignInChunk.this)
                                         .saveServer(host, "", fUser, fPass);
+                                // Record-on-proof: a user-armed
+                                // connect whose listing just
+                                // succeeded WITH a login records
+                                // this network as trusted. An
+                                // automatic resume re-listing was
+                                // never armed, so it records nothing.
+                                SecUtil.recordIdentityIfArmed(
+                                        BrowserSignInChunk.this, host);
+                            }
+                            if (smb.lastListTruncated()) {
+                                android.widget.Toast.makeText(
+                                        BrowserSignInChunk.this,
+                                        getString(R.string.browser_list_truncated,
+                                                VlcSmb.MAX_BROWSE_ENTRIES),
+                                        android.widget.Toast.LENGTH_LONG).show();
                             }
                         }
                         if (items.isEmpty() && fErr != null && !fErr.isEmpty()) {
+                            // Failed listing: the armed identity
+                            // record dies with it.
+                            SecUtil.disarmIdentityRecord(host);
                             // v13: SHORT error on screen; the full
                             // diagnostics wall lives behind Details.
                             showListingError(fErr, fDiag, false);

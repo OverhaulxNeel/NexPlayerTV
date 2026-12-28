@@ -15,8 +15,32 @@ import java.util.Set;
 /** Chunk of Prefs — split for size only; behavior identical to the
  *  original single file. See Prefs for the assembled class. */
 abstract class PrefsFavoritesChunk extends PrefsSettingsChunk {
+    /** One lock for every favourites read-modify-write, across
+     *  all Prefs instances/threads: pin/unpin/forget racing on
+     *  the JSON store must not lose a pin or resurrect one.
+     *  Reentrant, so the nested calls below are safe. Main and
+     *  backup are written in the same editor apply. */
+    private static final Object FAVORITES_LOCK = new Object();
+
     protected PrefsFavoritesChunk(Context ctx) { super(ctx); }
+
+    /** Dedupe identity of a favourite: its URI, normalized for
+     *  SMB (host case/port/encoding and path case fold — the
+     *  same folder pinned under two titles is ONE favourite).
+     *  Local paths keep exact case. Pure. Tested. */
+    static String favoriteKey(String entry) {
+        String uri = favoriteUri(entry);
+        if (uri == null) return "";
+        if (!uri.regionMatches(true, 0, "smb://", 0, 6)) return uri;
+        // Fold the default SMB port: nas and nas:445 are one host.
+        return FileOps.normalizeForCompare(uri)
+                .replaceFirst("^smb://([^/:]+):445(?=/|$)", "smb://$1");
+    }
     public List<String> favorites() {
+        synchronized (FAVORITES_LOCK) { return favoritesLocked(); }
+    }
+
+    private List<String> favoritesLocked() {
         migrateFavoritesOnce();
         List<String> out = new ArrayList<>();
         // A corrupt main falls back to the last-known-good backup,
@@ -32,9 +56,27 @@ abstract class PrefsFavoritesChunk extends PrefsSettingsChunk {
         }
         try {
             JSONArray a = new JSONArray(resolved);
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            boolean migrated = false;
             for (int i = 0; i < a.length(); i++) {
                 String e = a.optString(i, null);
-                if (e != null && !e.isEmpty() && !out.contains(e)) out.add(e);
+                if (e == null || e.isEmpty()) continue;
+                // D10: legacy "label|uri" entries migrate to the
+                // length-prefixed v2 form on first read.
+                String norm = normalizeFavoriteEntry(e);
+                if (!norm.equals(e)) migrated = true;
+                if (seen.add(favoriteKey(norm))) out.add(norm);
+            }
+            if (migrated) {
+                JSONArray na = new JSONArray();
+                for (String e : out) na.put(e);
+                // Keep the pre-migration array as backup:
+                // legacy parse is best-effort, recovery copy
+                // must exist before cementing v2 form.
+                sp.edit()
+                        .putString(KEY_FAVORITES_JSON_BAK, resolved)
+                        .putString(KEY_FAVORITES_JSON, na.toString())
+                        .apply();
             }
         } catch (JSONException ignored) {
             // resolveArray only returns a string that parses (or
@@ -47,9 +89,18 @@ abstract class PrefsFavoritesChunk extends PrefsSettingsChunk {
      *  the legacy set key, so the old unordered store can
      *  never come back as a second source of truth. */
     public void setFavorites(List<String> v) {
+        synchronized (FAVORITES_LOCK) { setFavoritesLocked(v); }
+    }
+
+    private void setFavoritesLocked(List<String> v) {
         List<String> kept = new ArrayList<>();
         if (v != null) {
-            for (String e : v) if (e != null && !e.isEmpty()) kept.add(e);
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (String e : v) {
+                if (e == null || e.isEmpty()) continue;
+                String norm = normalizeFavoriteEntry(e);
+                if (seen.add(favoriteKey(norm))) kept.add(norm);
+            }
         }
         // Cap at 1,000, pruning oldest first: pin order is age
         // order (first pinned = front), so the front goes first.
@@ -75,6 +126,10 @@ abstract class PrefsFavoritesChunk extends PrefsSettingsChunk {
      *  forgotten/unpinned favourite cannot resurrect from the
      *  backup even if it only exists there. */
     protected void scrubFavoritesBak(final DataWipe.KeyMatcher uriMatcher) {
+        synchronized (FAVORITES_LOCK) { scrubFavoritesBakLocked(uriMatcher); }
+    }
+
+    private void scrubFavoritesBakLocked(final DataWipe.KeyMatcher uriMatcher) {
         if (uriMatcher == null) return;
         String bak = safeString(sp, KEY_FAVORITES_JSON_BAK, null);
         if (bak == null) return;
@@ -90,12 +145,16 @@ abstract class PrefsFavoritesChunk extends PrefsSettingsChunk {
     /** Pin one entry — appended at the END, so it shows last.
      *  Already pinned: no-op, stays in its place. */
     public void addFavorite(String entry) {
+        synchronized (FAVORITES_LOCK) { addFavoriteLocked(entry); }
+    }
+
+    private void addFavoriteLocked(String entry) {
         if (entry == null || entry.isEmpty()) return;
         List<String> favs = favorites();
-        if (!favs.contains(entry)) {
-            favs.add(entry);
-            setFavorites(favs);
-        }
+        String key = favoriteKey(entry);
+        for (String e : favs) if (favoriteKey(e).equals(key)) return;
+        favs.add(entry);
+        setFavorites(favs);
     }
 
 
@@ -112,6 +171,10 @@ abstract class PrefsFavoritesChunk extends PrefsSettingsChunk {
 
     /** v3.4: unpin every favourite that points at this URI. */
     public void removeFavoriteUri(final String uri) {
+        synchronized (FAVORITES_LOCK) { removeFavoriteUriLocked(uri); }
+    }
+
+    private void removeFavoriteUriLocked(final String uri) {
         if (uri == null) return;
         List<String> favs = favorites();
         boolean changed = false;
@@ -128,28 +191,121 @@ abstract class PrefsFavoritesChunk extends PrefsSettingsChunk {
         });
     }
 
-    /** The URI part of a "label|uri" favourite. A folder name may
-     *  itself contain '|', so the separator is the '|' that starts
-     *  the URI ("|smb://" or "|/"); plain lastIndexOf/first-split
-     *  is only the fallback for anything else. */
+    // ---------------------------------------------------------------
+    // D10 favourite encoding. Legacy entries are "label|uri": a
+    // crafted folder name containing "|smb://evil/share/" or
+    // "|/some/path" hijacked the parse, so the favourite pointed
+    // at the injected target instead of the pinned item. New
+    // entries are length-prefixed:
+    //   "nexfav2:<labelLength>:<label><uri>"
+    // The label may contain anything (pipes, fake URIs); the
+    // length says exactly where it ends. Legacy entries are
+    // migrated on read/write (normalizeFavoriteEntry) using the
+    // best legacy parse below, then rewritten in v2 form, so the
+    // ambiguous format exists only until the next favourites
+    // access after update. Pure. Tested.
+    // ---------------------------------------------------------------
+    // Printable prefix: favourites persist inside
+    // SharedPreferences XML, where U+0001 is not a valid
+    // XML 1.0 character and could corrupt the whole prefs
+    // file. Legacy \u0001v2: entries still decode below.
+    private static final String FAVORITE_V2_PREFIX = "nexfav2:";
+    private static final String FAVORITE_V2_LEGACY_PREFIX = "\u0001v2:";
+
+    static String encodeFavorite(String label, String uri) {
+        String l = label == null ? "" : label;
+        String u = uri == null ? "" : uri;
+        // v2 decode only accepts smb:// or absolute paths;
+        // anything else stays in the legacy readable form
+        // instead of becoming an unreadable entry.
+        if (!u.startsWith("smb://") && !u.startsWith("/"))
+            return l + "|" + u;
+        return FAVORITE_V2_PREFIX + l.length() + ":" + l + u;
+    }
+
+    /** {label, uri} when entry is a well-formed v2 entry, else
+     *  null. The URI must look like a favourite target (smb://
+     *  or an absolute local path), so a legacy label that merely
+     *  starts with the prefix cannot spoof the format. */
+    private static String[] decodeFavoriteV2(String entry) {
+        if (entry == null) return null;
+        String prefix = entry.startsWith(FAVORITE_V2_PREFIX)
+                ? FAVORITE_V2_PREFIX
+                : entry.startsWith(FAVORITE_V2_LEGACY_PREFIX)
+                        ? FAVORITE_V2_LEGACY_PREFIX : null;
+        if (prefix == null) return null;
+        int colon = entry.indexOf(':', prefix.length());
+        if (colon < 0) return null;
+        int len;
+        try {
+            len = Integer.parseInt(
+                    entry.substring(prefix.length(), colon));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        int labelStart = colon + 1;
+        if (len < 0 || labelStart + len > entry.length()) return null;
+        String label = entry.substring(labelStart, labelStart + len);
+        String uri = entry.substring(labelStart + len);
+        if (!uri.startsWith("smb://") && !uri.startsWith("/")) return null;
+        return new String[]{label, uri};
+    }
+
+    /** Any entry (v2 or legacy) rewritten in v2 form. A legacy
+     *  entry with no separator is kept as-is (label == uri, the
+     *  historical "weird" shape callers already handle). */
+    static String normalizeFavoriteEntry(String entry) {
+        if (entry == null || entry.isEmpty()) return entry;
+        if (decodeFavoriteV2(entry) != null) return entry;
+        int bar = favoriteSeparator(entry);
+        if (bar < 0) return entry;
+        return encodeFavorite(entry.substring(0, bar),
+                entry.substring(bar + 1));
+    }
+
+    /** The URI part of a favourite entry. */
     static String favoriteUri(String entry) {
+        String[] v2 = decodeFavoriteV2(entry);
+        if (v2 != null) return v2[1];
         int bar = favoriteSeparator(entry);
         return bar < 0 ? entry : entry.substring(bar + 1);
     }
 
-    /** The label part of a "label|uri" favourite. */
+    /** The label part of a favourite entry. */
     static String favoriteLabel(String entry) {
+        String[] v2 = decodeFavoriteV2(entry);
+        if (v2 != null) return v2[0];
         int bar = favoriteSeparator(entry);
         return bar < 0 ? entry : entry.substring(0, bar);
     }
 
+    /** Legacy "label|uri" separator, migration parse only. Every
+     *  '|' that starts a plausible URI ("|smb://" or "|/") is a
+     *  candidate. The real separator is the one whose label
+     *  matches the URI's last path segment (a pinned folder's
+     *  label is its name); failing that, the LAST candidate —
+     *  an injected "|smb://evil/" inside the label always comes
+     *  before the real separator, so last-candidate parsing
+     *  recovers the pinned target, where the old first-candidate
+     *  parse returned the injected one. */
     protected static int favoriteSeparator(String entry) {
         if (entry == null) return -1;
-        int bar = entry.indexOf("|smb://");
-        if (bar < 0) bar = entry.indexOf("|/");
-        if (bar < 0) bar = entry.indexOf('|');
-        return bar;
+        int last = -1;
+        for (int i = 0; i < entry.length(); i++) {
+            if (entry.charAt(i) != '|') continue;
+            String rest = entry.substring(i + 1);
+            if (!rest.startsWith("smb://") && !rest.startsWith("/")) continue;
+            last = i;
+            // No early label-match return: an injected
+            // "|smb://evil/share/" followed by the real URI
+            // also "ends with the label" (the real target is
+            // its tail), so first-match picks the injection.
+            // Last candidate is the real separator.
+        }
+        if (last >= 0) return last;
+        return entry.indexOf('|');
     }
+
 
     /** One-time migration from the old unordered string set
      *  (KEY_FAVORITES) to the ordered JSON array. Runs lazily

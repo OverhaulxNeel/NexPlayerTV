@@ -18,9 +18,7 @@ import androidx.appcompat.app.AlertDialog;
 
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.InputStream;
 import java.io.OutputStream;
 
 /** About screen — 4.1 redesign (docs/DESIGN_SPEC.md §4.19). The version
@@ -66,8 +64,8 @@ public class AboutActivity extends ThemedActivity {
         }
         row(R.id.rowLicenses, R.string.about_licenses, "",
                 v -> info(R.string.about_licenses, R.string.about_licenses_text));
-        row(R.id.rowLog, R.string.about_log, logFile().exists() ? "vlc.log" : "",
-                v -> info(R.string.about_log, logFile().exists()
+        row(R.id.rowLog, R.string.about_log, DebugLog.hasSaveable(this) ? "vlc.log" : "",
+                v -> info(R.string.about_log, DebugLog.hasSaveable(this)
                         ? R.string.about_log_warn : R.string.about_log_none));
         row(R.id.rowSaveLog, R.string.about_log_save, "Downloads",
                 v -> saveLog());
@@ -147,22 +145,11 @@ public class AboutActivity extends ThemedActivity {
                 .setPositiveButton(android.R.string.ok, null).show();
     }
 
-    private File logFile() { return new File(getCacheDir(), "vlc.log"); }
-
-    /** Redacted log text (M8): usernames/passwords scrubbed by
-     *  SecUtil.redact; the raw cache/vlc.log never leaves the app. */
-    private String redactedLogText() throws java.io.IOException {
-        byte[] raw = new byte[(int) Math.min(logFile().length(),
-                16L * 1024 * 1024)];
-        try (InputStream in = new FileInputStream(logFile())) {
-            int off = 0, n;
-            while (off < raw.length
-                    && (n = in.read(raw, off, raw.length - off)) > 0) {
-                off += n;
-            }
-        }
-        return SecUtil.redact(new String(raw,
-                java.nio.charset.StandardCharsets.UTF_8));
+    /** Redacted log text: credentials scrubbed by
+     *  SecUtil.redact, newest tail only (D13); the raw
+     *  cache/vlc.log never leaves the app. */
+    private String redactedLogText() {
+        return SecUtil.redact(DebugLog.combinedText(this));
     }
 
     /** Saved-log filename: NexPlayer-YYYYMMDD-HHmmss.log */
@@ -177,8 +164,7 @@ public class AboutActivity extends ThemedActivity {
     /** Save a REDACTED copy to public Downloads as
      *  NexPlayer-YYYYMMDD-HHmmss.log. */
     private void saveLog() {
-        DebugLog.seed(this);
-        if (!logFile().exists() || logFile().length() == 0) {
+        if (!DebugLog.hasSaveable(this)) {
             info(R.string.about_log_save, R.string.about_log_none);
             return;
         }

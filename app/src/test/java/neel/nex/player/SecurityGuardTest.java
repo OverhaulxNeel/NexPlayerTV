@@ -230,8 +230,8 @@ public class SecurityGuardTest {
         assertEquals(1, transfer.split("copySigningMode\\(activity\\)", -1).length - 1);
         assertTrue(transfer.contains(
                 "final String signingMode = copySigningMode(activity)"));
-        assertTrue(transfer.contains("progress, size,\n                    signingMode)"));
-        assertTrue(transfer.contains("progress,\n                signingMode)"));
+        assertTrue(transfer.contains("expected, signingMode)"));
+        assertTrue(transfer.contains("progress,\n                        signingMode)"));
         assertTrue(transfer.contains("\"copy signing mode=\" + signingMode"));
         assertTrue(transfer.contains(
                 "\" browseSigning=\" + SmbSigning.jcifsSigned(signingMode)"));
@@ -254,7 +254,9 @@ public class SecurityGuardTest {
         assertTrue(smbj.contains(".withSigningEnabled(false)"));
         // Unsigned retry in Sign On only on negotiation failure,
         // and the log lines state mode + dialect + signing.
-        assertTrue(smbj.contains("catch (NegotiationFailed"));
+        // M6 fail-closed: Sign On never retries unsigned.
+        assertTrue(smbj.contains("no unsigned downgrade"));
+        assertFalse(smbj.contains("catch (NegotiationFailed"));
         assertTrue(smbj.contains("UNSIGNED-fallback"));
         assertTrue(smbj.contains("\"smbj connect mode=\""));
         assertTrue(smbj.contains("signing=\" + c.signingLabel()"));

@@ -170,6 +170,25 @@ abstract class BrowserLifecycleChunk extends BrowserStateChunk {
         // in this activity (askCredentialsForServer updates the
         // fields but the adapter kept the onCreate values — thumbnails
         // then loaded as guest and failed). Re-sync on every resume.
+        // M12 resume gate: back in the foreground on a network
+        // provably different from this host's trusted record —
+        // the held login must not be re-sent automatically to a
+        // same-address device here. Drop to guest-first; sign-in
+        // is offered on failure, and answering it re-arms
+        // record-on-proof. First resume is exempt: the user
+        // just tapped this server on purpose. Unknown identity
+        // never locks out (identityKnownDifferent).
+        if (resumedOnce && mode == MODE_SMB
+                && smbUser != null && !smbUser.isEmpty()
+                && SecUtil.identityKnownDifferent(
+                        this, SmbClient.hostOf(currentUri))) {
+            SecUtil.disarmIdentityRecord(SmbClient.hostOf(currentUri));
+            smbUser = "";
+            smbPass = "";
+            guestFirstAttempt = true;
+            credPromptShown = false;
+            shownListingKey = null;
+        }
         syncAdapterCreds();
         updatePinButton();
         if (!resumedOnce) {

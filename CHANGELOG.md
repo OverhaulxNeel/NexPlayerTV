@@ -1,5 +1,35 @@
 # NexPlayerTV Changelog
 
+## 7.1.0 — 28 Dec 2026 (versionCode 72)
+
+Security port round (Group A + B) from the phone audit fixes,
+adapted for TV. UI, D-pad selectors, fluidity and playback logic
+unchanged. [kept]
+
+- Credentials: pending-login dialog bound to its server; session-only
+  logins purged on close; saved login re-sent only on a proven logon
+  failure; credential options strip newlines; logs redact secrets. [fixed]
+- DLNA: entries confined to private LAN addresses; playlist and
+  installable-file entries refused; dot-segment paths refused. [fixed]
+- SMB: host/share grammar validated (an address-with-port can no
+  longer masquerade as IPv6); sub-items bound to their server/share;
+  Sign On fails closed with no unsigned downgrade; per-host network
+  identity for saved logins. [fixed]
+- Logs: capped, redacted tail export to Downloads; no raw logging
+  outside the redacting logger in the ported files. [fixed]
+- File operations: delete containment, reserved-name and length
+  checks, saturating size arithmetic, folder-tree caps, refcounted
+  in-flight registry, temp-rename transfers that never truncate the
+  destination. [fixed]
+- Favourites, update checks (trusted download source and version
+  monotonicity), APK size/space caps, thumbnail cache expiry and
+  deferred TV guards (audio name-host, back-stack, password clear). [fixed]
+- Cleanup: dead code removed; launcher activity and now-playing
+  title kept as designed. [removed/kept]
+
+### Contributors
+- [Chitrarthrai](https://github.com/chitrarthrai) — VAPT security audit and hardening: security review, encrypted saved logins, traversal and credential-leak fixes, minified release hardening. [kept]
+
 ## 7.0.4 — 28 Dec 2026 (versionCode 71)
 
 - Stale discovered SMB servers no longer live forever: a completed

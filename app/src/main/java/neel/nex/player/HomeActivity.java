@@ -260,8 +260,7 @@ public class HomeActivity extends AppCompatActivity {
         }
         String first = null;
         for (String f : favs) {
-            String[] parts = f.split("\\|", 2);
-            first = parts.length > 0 ? parts[0] : f;
+            first = Prefs.favoriteLabel(f);
             break;
         }
         String shortFirst = MediaItem.shortName(first);
@@ -293,7 +292,7 @@ public class HomeActivity extends AppCompatActivity {
         String[] names = new String[entries.size()];
         for (int i = 0; i < entries.size(); i++) {
             // v16: shortened names in the picker list too.
-            names[i] = MediaItem.shortName(entries.get(i).split("\\|", 2)[0]);
+            names[i] = MediaItem.shortName(Prefs.favoriteLabel(entries.get(i)));
         }
         new android.app.AlertDialog.Builder(this)
                 .setTitle("Favorites")
@@ -309,16 +308,23 @@ public class HomeActivity extends AppCompatActivity {
     /** Open one pinned favourite ("label|uri") in the browser,
      *  reusing the saved server login for SMB folders. */
     private void openFavorite(String entry) {
-        String[] parts = entry.split("\\|", 2);
-        String label = parts.length > 0 ? parts[0] : entry;
-        String uri = parts.length > 1 ? parts[1] : "";
+        String label = Prefs.favoriteLabel(entry);
+        String uri = Prefs.favoriteUri(entry);
+        if (uri.equals(entry)) uri = ""; // separator-less legacy shape
         Intent i = new Intent(this, BrowserActivity.class);
         if (uri.startsWith("smb://")) {
             i.putExtra(BrowserActivity.EXTRA_MODE, BrowserActivity.MODE_SMB);
-            String[] creds = prefs.credsFor(SmbClient.hostOf(uri));
+            // M12: known-different network = saved login not
+            // attached to this tap; Browser guest-first /
+            // sign-in decides, answering re-trusts explicitly.
+            boolean knownDifferent = SecUtil.identityKnownDifferent(
+                    this, SmbClient.hostOf(uri));
+            if (!knownDifferent) {
+                SecUtil.armIdentityRecord(SmbClient.hostOf(uri));
+            }
+            String[] creds = knownDifferent ? null
+                    : prefs.credsFor(SmbClient.hostOf(uri));
             if (creds != null) {
-                // Explicit favourite tap = user connect.
-                SecUtil.recordHomeIdentity(this);
                 i.putExtra(BrowserActivity.EXTRA_SMB_USER, creds[0]);
                 i.putExtra(BrowserActivity.EXTRA_SMB_PASS, creds[1]);
             }

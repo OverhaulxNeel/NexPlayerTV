@@ -24,15 +24,12 @@
     <color name="nex_muted">#E2E9F3</color>
     <color name="nex_off">#8A8D91</color>
     <color name="nex_thumb">#1B2A3D</color>
-    <color name="nex_green_soft">#E6F4EA</color>
     <color name="nex_green_ink">#1E7E36</color>
     <color name="dimm_coral">#EA9897</color>
     <color name="dimm_deep_coral">#BD6868</color>
     <color name="dimm_bg">#F4EFE8</color>
     <color name="dimm_card">#E9CDC4</color>
-    <color name="dimm_text">#403A35</color>
     <color name="dimm_text_secondary">#545046</color>
-    <color name="dimm_divider">#D7B1A9</color>
     <color name="dimm_accent">#EA9897</color>
     <color name="dimm_accent_fg">#BD6868</color>
     <color name="dimm_accent_ink">#6C4A47</color>

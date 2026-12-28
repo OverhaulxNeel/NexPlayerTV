@@ -224,8 +224,8 @@ abstract class PlayerEngineChunk extends PlayerStateChunk {
         // of any userinfo, so a password with special characters can
         // no longer be mangled by URL parsing on its way to libsmb2/libdsm.
         if (!smbUser.isEmpty()) {
-            options.add("--smb-user=" + smbUser);
-            options.add("--smb-pwd=" + smbPass);
+            options.add("--smb-user=" + credOption(smbUser));
+            options.add("--smb-pwd=" + credOption(smbPass));
         }
         // v8 SMB1: --smb-force-v1 switches libVLC's SMB access to the
         // libdsm (SMB1) module. Playback must use the same engine that
@@ -250,7 +250,7 @@ abstract class PlayerEngineChunk extends PlayerStateChunk {
         // --smb-user/--smb-pwd, --smb-domain IS a registered option in
         // this AAR ("SMB domain" description exists in libvlc.so).
         if (smbDomain != null && !smbDomain.isEmpty()) {
-            options.add("--smb-domain=" + smbDomain);
+            options.add("--smb-domain=" + credOption(smbDomain));
         }
         // v8 advanced: free-text custom libVLC options from Settings,
         // one per line, appended verbatim.
@@ -279,6 +279,14 @@ abstract class PlayerEngineChunk extends PlayerStateChunk {
         return options;
     }
 
+    /** D6: a credential must never smuggle a second libVLC
+     *  option via CR/LF/NUL. Strip them. */
+    static String credOption(String v) {
+        return v == null ? ""
+                : v.replace("\r", "").replace("\n", "")
+                        .replace("\u0000", "");
+    }
+
     /** v9 MINIMAL option set — the known-good v7 set, used as the
      *  fallback when the full option set fails to create a LibVLC
      *  instance (v8 regression: "can't create LibVLC instance" on
@@ -300,8 +308,8 @@ abstract class PlayerEngineChunk extends PlayerStateChunk {
         options.add("--file-caching=3000");
         options.add("--no-video-title-show");
         if (!smbUser.isEmpty()) {
-            options.add("--smb-user=" + smbUser);
-            options.add("--smb-pwd=" + smbPass);
+            options.add("--smb-user=" + credOption(smbUser));
+            options.add("--smb-pwd=" + credOption(smbPass));
         }
         options.addAll(DebugLog.options(this));
         return options;

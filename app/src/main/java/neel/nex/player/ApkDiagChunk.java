@@ -12,7 +12,6 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
-import android.util.Log;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -92,8 +91,10 @@ import jcifs.smb.SmbFile;
  *  original single file. See ApkInstaller for the assembled class. */
 abstract class ApkDiagChunk {
     protected static final String TAG = "ApkInstaller";
-    /** Must match the FileProvider authority in AndroidManifest.xml. */
-    public static final String PROVIDER_AUTHORITY = "neel.nex.player.fileprovider";
+    /** Must match the FileProvider authority in AndroidManifest.xml
+     *  (${applicationId}.fileprovider). */
+    public static final String PROVIDER_AUTHORITY =
+            BuildConfig.APPLICATION_ID + ".fileprovider";
     /** Runtime storage-permission request code (Android 8 and below). */
     public static final int REQUEST_WRITE_STORAGE = 1401;
 
@@ -106,6 +107,89 @@ abstract class ApkDiagChunk {
      *  restored. One bounded 64 KB array; the APK is never loaded
      *  into RAM. */
     protected static final int DOWNLOAD_BUFFER_SIZE = 64 * 1024;
+
+    /** M19/B-09/D14: hard cap on a staged APK. A hostile/broken
+     *  share must not fill internal storage before any check. */
+    protected static final long MAX_APK_BYTES = 500L * 1024 * 1024;
+
+    /** Stated size pre-check; unknown (<=0) bounded in-copy. */
+    protected static boolean apkSizeAllowed(long statedSize) {
+        return statedSize <= 0 || statedSize <= MAX_APK_BYTES;
+    }
+
+    /** Free-space pre-check for staging (+ public second copy).
+     *  Unknown usable space does not block; copy cap bounds fill. */
+    protected static boolean spaceOk(long usableBytes, long statedSize,
+                                     boolean secondCopy) {
+        if (usableBytes <= 0) return true;
+        long need;
+        if (statedSize > 0) {
+            long capped = Math.min(statedSize, MAX_APK_BYTES);
+            need = secondCopy ? capped * 2 : capped;
+        } else {
+            need = 128L * 1024 * 1024;
+        }
+        return usableBytes >= need + 8L * 1024 * 1024;
+    }
+
+    /** Plain-words signer status for parsed-identity confirm. */
+    protected static String signerNote(boolean samePackageAsSelf,
+                                       boolean installed, boolean sameSigner) {
+        if (samePackageAsSelf && sameSigner)
+            return "Signed with the same key as the installed NexPlayer.";
+        if (samePackageAsSelf)
+            return "WARNING: same package as NexPlayer but signed with a "
+                    + "DIFFERENT key — Android will refuse it as an update.";
+        if (installed && sameSigner)
+            return "Update to an installed app, same signing key.";
+        if (installed)
+            return "WARNING: this app is installed but the signing key "
+                    + "differs — Android will refuse it as an update.";
+        return "New app (not currently installed).";
+    }
+
+    /** Strip control/bidi/spoof chars from server/APK-supplied
+     *  text before it is shown in a dialog; cap length. */
+    protected static String sanitizeForDisplay(String s, int max) {
+        if (s == null) return "";
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < s.length() && b.length() < max; i++) {
+            char c = s.charAt(i);
+            if (c < 32 || c == 127) continue;
+            if ((c >= '\u202A' && c <= '\u202E')
+                    || (c >= '\u2066' && c <= '\u2069')
+                    || c == '\u200E' || c == '\u200F' || c == '\uFEFF') continue;
+            b.append(c);
+        }
+        return b.toString().trim();
+    }
+
+    /** SHA-256 signer cert hashes (mirrors SecUtil's private
+     *  helper; kept here to avoid credential-file edits). */
+    @SuppressWarnings("deprecation")
+    protected static java.util.Set<String> certHashes(
+            android.content.pm.PackageInfo info) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        try {
+            android.content.pm.Signature[] sigs = null;
+            if (Build.VERSION.SDK_INT >= 28 && info.signingInfo != null) {
+                sigs = info.signingInfo.getApkContentsSigners();
+            }
+            if (sigs == null) sigs = info.signatures;
+            if (sigs != null) {
+                java.security.MessageDigest md =
+                        java.security.MessageDigest.getInstance("SHA-256");
+                for (android.content.pm.Signature s : sigs) {
+                    if (s == null) continue;
+                    byte[] d = md.digest(s.toByteArray());
+                    StringBuilder sb = new StringBuilder();
+                    for (byte x : d) sb.append(String.format("%02x", x));
+                    out.add(sb.toString());
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
 
     /** Pending download while the storage permission is being asked
      *  for (Android 8 and below only). No Activity is held here —
@@ -359,7 +443,7 @@ abstract class ApkDiagChunk {
                         }
                     }
                 } catch (Exception e) {
-                    Log.w(TAG, "diag save to Downloads failed: " + errText(e));
+                    NexLog.note(TAG, "diag save to Downloads failed: " + errText(e));
                 }
                 final boolean saved = ok;
                 activity.runOnUiThread(new Runnable() {

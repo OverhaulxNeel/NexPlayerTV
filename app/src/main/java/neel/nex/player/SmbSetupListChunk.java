@@ -172,7 +172,8 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
         // method returns, so this page (and any rescan/manual
         // CONNECT) knows now — no restart, no waiting for the
         // background total wipe below.
-        DataWipe.forgetLoginNow(this, host, server.name);
+        final java.util.Set<String> forgetAliases =
+                DataWipe.forgetLoginNow(this, host, server.name);
         String normalized = DataWipe.normalizeHost(host);
         java.util.Iterator<SmbClient.SmbServer> it = foundServers.iterator();
         while (it.hasNext()) {
@@ -229,7 +230,7 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
                 R.string.v450_forgotten_status, server.name));
         new Thread(new Runnable() {
             @Override public void run() {
-                DataWipe.purgeHost(selfSmbSetupActivity(), host);
+                DataWipe.purgeHost(selfSmbSetupActivity(), host, forgetAliases);
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         if (isFinishing() || isDestroyed()) return;
@@ -260,76 +261,100 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
         // cache is updated so the next open is instant again.
         new Thread(new Runnable() {
             @Override public void run() {
-                final List<SmbClient.SmbServer> quick = smb.scanServersQuick(selfSmbSetupActivity());
-                runOnUiThread(new Runnable() {
-                    @Override public void run() {
-                        // v3.4: the screen may have closed while the work ran.
-                        if (isFinishing() || isDestroyed()) return;
-                        if (gen != listingGen) return; // 4.5.0: superseded/forget
-                        foundServers.clear();
-                        foundServers.addAll(quick);
-                        adapter.notifyDataSetChanged();
-                        // v13: phase 2 (the full sweep) still runs in
-                        // the background and merges silently — but the
-                        // status must not tell the user to wait for it.
-                        // Servers are usable the moment they appear.
-                        status.setText(quick.isEmpty()
-                                ? getString(R.string.smb_scanning)
-                                : getResources().getQuantityString(R.plurals.smb_servers_found, quick.size(), quick.size()));
-                    }
-                });
-                final List<SmbClient.SmbServer> live = smb.scanServers(selfSmbSetupActivity());
-                Set<String> saved = new Prefs(selfSmbSetupActivity()).savedHosts();
-                // A completed subnet sweep is authoritative for
-                // DISCOVERED servers: one it no longer finds (e.g. a
-                // phone SMB module that was switched off) is stale
-                // and must drop out of the list and the cache.
-                // Merging phase-1/cached results back in here (the
-                // old code) re-cached it on every scan, so it lived
-                // forever and Scan could never remove it. Saved
-                // hosts are different: always shown, never deleted
-                // by a scan, and not written into the discovery
-                // cache. Without a subnet to sweep (Ethernet) the
-                // scan proves nothing, so keep the old merge.
-                final boolean authoritative =
-                        SmbClient.hasScanSubnet(selfSmbSetupActivity());
-                final List<SmbClient.SmbServer> found;
-                if (authoritative) {
-                    // 4.5.0: a forget during the sweep must not let
-                    // this stale scan re-cache the forgotten host.
-                    if (gen == listingGen) {
-                        SmbClient.cacheServers(selfSmbSetupActivity(), live);
-                    }
-                    found = SmbClient.mergeLiveAndSaved(live, saved);
-                } else {
-                    found = SmbClient.mergeLiveAndSaved(live, saved);
-                    for (SmbClient.SmbServer q : quick) {
-                        boolean known = false;
-                        for (SmbClient.SmbServer f : found) {
-                            if (f.address.equals(q.address)) { known = true; break; }
+                // A scan failure must land as "no servers",
+                // never as a dead thread + stuck Scanning.
+                try {
+                    scanRun(gen);
+                } catch (Throwable t) {
+                    NexLog.survived("server scan", t);
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (gen != listingGen) return;
+                            stopScanFeedback();
+                            status.setText(foundServers.isEmpty()
+                                    ? getString(R.string.smb_no_servers)
+                                    : getResources().getQuantityString(R.plurals.smb_servers_found, foundServers.size(), foundServers.size()));
                         }
-                        if (!known) found.add(q);
-                    }
-                    if (gen == listingGen) {
-                        SmbClient.cacheServers(selfSmbSetupActivity(), found);
-                    }
+                    });
                 }
-                runOnUiThread(new Runnable() {
-                    @Override public void run() {
-                        // v3.4: the screen may have closed while the work ran.
-                        if (isFinishing() || isDestroyed()) return;
-                        if (gen != listingGen) { stopScanFeedback(); return; }
-                        stopScanFeedback();
-                        foundServers.clear();
-                        foundServers.addAll(found);
-                        adapter.notifyDataSetChanged();
-                        status.setText(found.isEmpty()
-                                ? getString(R.string.smb_no_servers)
-                                : getResources().getQuantityString(R.plurals.smb_servers_found, found.size(), found.size()));
-                    }
-                });
             }
         }).start();
+    }
+
+    /** The two-phase scan itself, on its background thread. */
+    protected void scanRun(final int gen) {
+        final List<SmbClient.SmbServer> quick = smb.scanServersQuick(selfSmbSetupActivity());
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                // v3.4: the screen may have closed while the work ran.
+                if (isFinishing() || isDestroyed()) return;
+                if (gen != listingGen) return; // 4.5.0: superseded/forget
+                foundServers.clear();
+                foundServers.addAll(quick);
+                adapter.notifyDataSetChanged();
+                // v13: phase 2 (the full sweep) still runs in
+                // the background and merges silently — but the
+                // status must not tell the user to wait for it.
+                // Servers are usable the moment they appear.
+                status.setText(quick.isEmpty()
+                        ? getString(R.string.smb_scanning)
+                        : getResources().getQuantityString(R.plurals.smb_servers_found, quick.size(), quick.size()));
+            }
+        });
+        SmbClient.ScanResult result =
+                smb.scanServersResult(selfSmbSetupActivity());
+        final List<SmbClient.SmbServer> live = result.servers;
+        Set<String> saved = new Prefs(selfSmbSetupActivity()).savedHosts();
+        // A COMPLETE subnet sweep (finished in bound, same
+        // subnet throughout — Wi-Fi or Ethernet /24) is
+        // authoritative for DISCOVERED servers: one it no
+        // longer finds is stale and must drop out of the list
+        // and the cache. Saved hosts are different: always
+        // shown, never deleted by a scan, and not written into
+        // the discovery cache. An incomplete scan (no subnet,
+        // sweep timed out, network changed mid-scan) proves no
+        // absence: merge with what was known and do not prune
+        // or refresh the cache stamp.
+        final boolean authoritative = result.complete;
+        final List<SmbClient.SmbServer> found;
+        if (authoritative) {
+            // 4.5.0: a forget during the sweep must not let
+            // this stale scan re-cache the forgotten host.
+            if (gen == listingGen) {
+                SmbClient.cacheServers(selfSmbSetupActivity(), live);
+            }
+            found = SmbClient.mergeLiveAndSaved(live, saved);
+        } else {
+            found = SmbClient.mergeLiveAndSaved(live, saved);
+            for (SmbClient.SmbServer q : quick) {
+                boolean known = false;
+                for (SmbClient.SmbServer f : found) {
+                    if (f.address.equals(q.address)) { known = true; break; }
+                }
+                if (!known) found.add(q);
+            }
+            if (gen == listingGen) {
+                // No stamp refresh: this merge was not proven
+                // by a complete scan, so remembered servers
+                // still expire on schedule.
+                SmbClient.cacheServers(selfSmbSetupActivity(), found, false);
+            }
+        }
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                // v3.4: the screen may have closed while the work ran.
+                if (isFinishing() || isDestroyed()) return;
+                if (gen != listingGen) { stopScanFeedback(); return; }
+                stopScanFeedback();
+                foundServers.clear();
+                foundServers.addAll(found);
+                adapter.notifyDataSetChanged();
+                status.setText(found.isEmpty()
+                        ? getString(R.string.smb_no_servers)
+                        : getResources().getQuantityString(R.plurals.smb_servers_found, found.size(), found.size()));
+            }
+        });
     }
 
     /** Spin the scan icon (1 rev/s, infinite) and disable the Scan

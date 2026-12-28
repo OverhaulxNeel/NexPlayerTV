@@ -94,8 +94,6 @@
     <string name="settings_sign_name">%1$s</string>
     <string name="settings_verbose">Verbose / debug logs</string>
     <string name="settings_verbose_note">Writes the VLC log to a file in the app cache (vlc.log)</string>
-    <string name="about_title">About NexPlayer</string>
-    <string name="about_text">Powered by VLC (libVLC) — all VLC codecs, subtitles and network playback included.\n\nWhite theme by default, dark theme in Settings.</string>
     <string name="smb_title">SMB User Mode</string>
     <string name="smb_scan">Scan network</string>
     <string name="smb_scanning">Scanning your network for SMB servers…</string>
@@ -163,7 +161,6 @@
     <string name="audio_unknown_artist">Unknown artist</string>
     <string name="cancel">Cancel</string>
     <string name="copy_action">Copy</string>
-    <string name="copy_apply_to_all">Apply to all</string>
     <string name="copy_cancelled">Copy cancelled</string>
     <string name="copy_choose_folder">Choose a folder, not a file.</string>
     <string name="copy_conflict_msg">“%1$s” already exists in %2$s. Overwrite it, or keep both?</string>
@@ -181,12 +178,8 @@
     <string name="copy_open_settings">Open Settings</string>
     <string name="copy_overwrite">Overwrite</string>
     <string name="copy_pick_title">Choose a destination</string>
-    <string name="copy_progress_batch">Copying %1$d items</string>
-    <string name="copy_progress_title">Copying %1$s</string>
     <string name="copy_to_prefix">Copy to: %1$s</string>
     <string name="delete_button">Delete</string>
-    <string name="delete_confirm_msg">“%1$s” will be permanently deleted.</string>
-    <string name="delete_confirm_title">Delete this file?</string>
     <string name="delete_counting">Counting files…</string>
     <string name="delete_failed_title">Couldn\'t delete</string>
     <string name="delete_folder_confirm_msg">“%1$s” and everything inside it will be permanently deleted.\n%2$d items inside.</string>

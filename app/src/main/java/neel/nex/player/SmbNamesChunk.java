@@ -53,7 +53,8 @@ abstract class SmbNamesChunk extends SmbScanChunk {
         super(preferSmb1, signingMode, appCtx);
     }
     protected String resolveName(String ip) {
-        String cached = NAME_CACHE.get(ip);
+        if (!DlnaClient.isPrivateV4(ip)) return ip;
+        String cached = cachedName(ip);
         if (cached != null) return cached;
         String name = sanitizeHostName(queryNbnsName(ip));
         if (name == null || name.equals(ip)) {
@@ -68,19 +69,19 @@ abstract class SmbNamesChunk extends SmbScanChunk {
             } catch (Exception ignored) {}
         }
         if (name == null || name.isEmpty()) name = ip;
-        // Bounded like the other session caches: scans across
-        // many networks must not grow this for the process life.
-        synchronized (NAME_CACHE) {
-            if (NAME_CACHE.size() > 512) NAME_CACHE.clear();
-            NAME_CACHE.put(ip, name);
-        }
+        rememberName(ip, name);
         return name;
     }
 
     /** Display name for a host (IP or name) — NBNS first, cached. Used by the Local Network list too. */
     public static String displayNameFor(String host) {
         if (host == null || host.isEmpty()) return host;
-        String cached = NAME_CACHE.get(host);
+        // M7: never NBNS/reverse-DNS probe a public literal or
+        // a URI-structured string.
+        if (NetworkGuard.isIpv4Literal(host)
+                && !DlnaClient.isPrivateV4(host)) return host;
+        if (!NetworkGuard.validSmbHost(host)) return host;
+        String cached = cachedName(host);
         if (cached != null) return cached;
         String name = sanitizeHostName(queryNbnsName(host));
         if (name == null) {
@@ -90,10 +91,7 @@ abstract class SmbNamesChunk extends SmbScanChunk {
             } catch (Exception ignored) {}
         }
         if (name == null || name.isEmpty()) name = host;
-        synchronized (NAME_CACHE) {
-            if (NAME_CACHE.size() > 512) NAME_CACHE.clear();
-            NAME_CACHE.put(host, name);
-        }
+        rememberName(host, name);
         return name;
     }
 
@@ -117,6 +115,8 @@ abstract class SmbNamesChunk extends SmbScanChunk {
      * Every candidate name is sanitized; a bad one is discarded.
      */
     protected static String queryNbnsName(String ip) {
+        if (NetworkGuard.isIpv4Literal(ip)
+                && !DlnaClient.isPrivateV4(ip)) return null;
         java.net.DatagramSocket sock = null;
         try {
             sock = new java.net.DatagramSocket();
@@ -244,12 +244,15 @@ abstract class SmbNamesChunk extends SmbScanChunk {
             final NsdManager nsd = (NsdManager) ctx.getSystemService(Context.NSD_SERVICE);
             if (nsd == null) return;
             final CountDownLatch done = new CountDownLatch(1);
+            final java.util.concurrent.atomic.AtomicInteger resolves =
+                    new java.util.concurrent.atomic.AtomicInteger();
             final NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
                 @Override public void onDiscoveryStarted(String t) {}
                 @Override public void onDiscoveryStopped(String t) { done.countDown(); }
                 @Override public void onStartDiscoveryFailed(String t, int e) { done.countDown(); }
                 @Override public void onStopDiscoveryFailed(String t, int e) { done.countDown(); }
                 @Override public void onServiceFound(NsdServiceInfo service) {
+                    if (resolves.incrementAndGet() > 64) return;
                     try { nsd.resolveService(service, new NsdManager.ResolveListener() {
                         @Override public void onResolveFailed(NsdServiceInfo s, int e) {}
                         @Override public void onServiceResolved(NsdServiceInfo s) {
@@ -257,7 +260,12 @@ abstract class SmbNamesChunk extends SmbScanChunk {
                                 if (s.getHost() != null) {
                                     String ip = s.getHost().getHostAddress();
                                     String name = sanitizeHostName(s.getServiceName());
-                                    if (ip != null) found.put(ip, new SmbServer(name != null ? name : ip, ip));
+                                    // M7: mDNS answers are LAN
+                                    // claims, not proof — only
+                                    // private addresses list.
+                                    if (ip != null && found.size() < 512
+                                            && NetworkGuard.isPrivateLiteral(ip))
+                                        found.put(ip, new SmbServer(name != null ? name : ip, ip));
                                 }
                             } catch (Exception e) { NexLog.survived("resolve mDNS service", e); }
                         }

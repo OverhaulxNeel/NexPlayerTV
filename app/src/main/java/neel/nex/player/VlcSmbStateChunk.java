@@ -131,6 +131,11 @@ abstract class VlcSmbStateChunk {
     public static String lastError() { return lastError; }
     public static String lastNativeDiagnosis() { return lastNativeDiagnosis; }
     public static boolean lastReachedServer() { return lastReachedServer; }
+    /** Generous browse cap: a hostile/broken server streaming
+     *  sub-items forever must not grow the list without bound. */
+    public static final int MAX_BROWSE_ENTRIES = 10_000;
+    protected static volatile boolean lastTruncated = false;
+    public static boolean lastTruncated() { return lastTruncated; }
 
     /** True when a native error text proves the credentials were rejected. */
     public static boolean diagnosisIsAuthFailure(String diag) {
@@ -312,6 +317,66 @@ abstract class VlcSmbStateChunk {
      *  would loop forever, so the second display is dismissed and
      *  the parse fails fast with a real auth error. */
     protected static volatile boolean dialogAnswered = false;
+
+    /** H1/H4: the pending login is single-use, generation-bound
+     *  and short-lived. The Dialog API exposes no server
+     *  identity (title/text/default-user only), so a dialog
+     *  raised by any other native operation on the shared
+     *  instance (DLNA auth, playlist/subtitle slave, cast)
+     *  must find nothing to steal: the login is armed only
+     *  for the browse/parse that owns it, expires quickly,
+     *  is consumed by the first answer, and is dropped the
+     *  moment listing items arrive (auth already succeeded).
+     *  pendingStore is the Remember checkbox: false for a
+     *  session-only login, so postLogin never persists it. */
+    protected static volatile boolean pendingStore = false;
+    protected static volatile long pendingArmedAtMs = 0;
+    protected static volatile long pendingGeneration = 0;
+    protected static final java.util.concurrent.atomic.AtomicLong
+            PENDING_GEN = new java.util.concurrent.atomic.AtomicLong();
+    /** Dialog normally raises during connect, seconds in;
+     *  20 s stays inside the 30 s browse watchdog while
+     *  closing the window a foreign dialog could hit. */
+    protected static final long PENDING_LOGIN_TTL_MS = 20_000L;
+
+    /** Arm the pending login for one browse/parse. store =
+     *  Remember ticked (not session-only for either spelling
+     *  of the host). Returns the generation armed. */
+    protected static long armPendingLogin(String user, String pass,
+                                          String host, String aliasHost) {
+        long gen = PENDING_GEN.incrementAndGet();
+        pendingUser = user == null ? "" : user;
+        pendingPass = pass == null ? "" : pass;
+        pendingHost = host == null ? "" : host;
+        pendingStore = !pendingUser.isEmpty()
+                && !SessionLogins.sessionOnly(pendingHost)
+                && (aliasHost == null
+                        || !SessionLogins.sessionOnly(aliasHost));
+        dialogAnswered = false;
+        pendingGeneration = gen;
+        pendingArmedAtMs = System.currentTimeMillis();
+        return gen;
+    }
+
+    /** Drop the pending login (browse/parse end, items seen,
+     *  forget). Bumping the generation makes any dialog
+     *  already queued on the main thread stale. */
+    protected static void clearPendingLogin() {
+        PENDING_GEN.incrementAndGet();
+        pendingUser = "";
+        pendingPass = "";
+        pendingHost = "";
+        pendingStore = false;
+        pendingArmedAtMs = 0;
+    }
+
+    /** True when this host's login is session-only under
+     *  either spelling — its keystore copy must be purged
+     *  after use, never kept. */
+    protected static boolean sessionOnlyHost(String host, String alias) {
+        return SessionLogins.sessionOnly(host)
+                || (alias != null && SessionLogins.sessionOnly(alias));
+    }
 
     /** The single dialog callback set, registered once on the browsing
      *  instance — VLC's DialogDelegate shape, with our sign-in dialog's

@@ -10,7 +10,7 @@ package neel.nex.player;
  *    on the LAN only.
  *  - ON    ("Sign On"): signing on everywhere, including bulk
  *    copy in both directions (SMBJ signed, SMB 3.1.1/3.0.2/3.0/
- *    2.1; unsigned fallback only if negotiation itself fails).
+ *    2.1; fail-closed — no unsigned fallback).
  *    More security, less speed.
  *  - SMART ("Smart Signing", the default): browse/login always
  *    signed (JCIFS), bulk copy unsigned on the fast SMB 2.1
@@ -22,8 +22,8 @@ package neel.nex.player;
  * govern every connection this app configures itself (JCIFS +
  * SMBJ). JCIFS signing is signingPreferred + ipcSigningEnforced
  * (preferred, not a hard requirement if a server cannot sign),
- * and Sign On SMBJ copy retries unsigned only when signed
- * negotiation itself fails (logged UNSIGNED-fallback). A mode
+ * and Sign On SMBJ copy never retries unsigned (fail-closed).
+ * A mode
  * change applies to the next connection/copy: SMBJ and JCIFS
  * copy workers read it fresh, and an existing SmbClient
  * rebuilds its JCIFS base context on its next operation when

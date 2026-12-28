@@ -6,9 +6,6 @@ import android.os.PowerManager;
 import android.widget.Toast;
 
 import java.util.Collection;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -27,8 +24,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  *  to mask it. Locks are refcounted across overlapping copies
  *  and released when the last copy ends. */
 final class TvTransferState {
-    private static final Set<String> IN_FLIGHT =
-            Collections.synchronizedSet(new HashSet<>());
+    // D4: refcounted, normalized registry. Two transfers touching
+    // the same URI each hold a count, so the first finisher cannot
+    // drop the second one's protection; overlap means equal,
+    // ancestor, or descendant, so rename/delete of a parent or
+    // child mid-transfer is refused too.
+    private static final java.util.Map<String, Integer> IN_FLIGHT =
+            new java.util.HashMap<>();
     private static final AtomicBoolean CANCEL = new AtomicBoolean(false);
     private static final AtomicInteger ACTIVE = new AtomicInteger(0);
     private static volatile String currentFile;
@@ -37,20 +39,90 @@ final class TvTransferState {
 
     private TvTransferState() {}
 
+    private static boolean overlapsLocked(String n) {
+        for (String r : IN_FLIGHT.keySet()) {
+            if (n.equals(r) || n.startsWith(r + "/") || r.startsWith(n + "/")) {
+                return true;
+            }
+        }
+        return false;
+    }
+    private static void registerLocked(String uri) {
+        String n = FileOps.normalizeForCompare(uri);
+        Integer c = IN_FLIGHT.get(n);
+        IN_FLIGHT.put(n, c == null ? 1 : c + 1);
+    }
     static void registerInFlight(Collection<String> uris) {
-        if (uris != null) IN_FLIGHT.addAll(uris);
+        if (uris == null) return;
+        synchronized (IN_FLIGHT) {
+            for (String u : uris) if (u != null) registerLocked(u);
+        }
     }
     static void registerInFlight(String uri) {
-        if (uri != null) IN_FLIGHT.add(uri);
+        if (uri == null) return;
+        synchronized (IN_FLIGHT) { registerLocked(uri); }
+    }
+    /** Atomically register only when nothing registered overlaps
+     *  any of these URIs. False = another transfer already uses
+     *  that source/destination; caller must refuse. Overlaps
+     *  within the collection (folder + child in one batch) pass. */
+    static boolean tryRegisterInFlight(Collection<String> uris) {
+        if (uris == null || uris.isEmpty()) return true;
+        synchronized (IN_FLIGHT) {
+            for (String u : uris) {
+                if (u != null && overlapsLocked(FileOps.normalizeForCompare(u))) {
+                    return false;
+                }
+            }
+            for (String u : uris) if (u != null) registerLocked(u);
+            return true;
+        }
+    }
+    static boolean tryRegisterInFlight(String uri) {
+        if (uri == null) return true;
+        return tryRegisterInFlight(java.util.Collections.singletonList(uri));
+    }
+    /** As above, but overlaps with exemptUris (the caller's own
+     *  batch sources, already registered) do not count. */
+    static boolean tryRegisterInFlight(String uri, Collection<String> exemptUris) {
+        if (uri == null) return true;
+        String n = FileOps.normalizeForCompare(uri);
+        java.util.Set<String> exempt = new java.util.HashSet<>();
+        if (exemptUris != null) for (String e : exemptUris)
+            if (e != null) exempt.add(FileOps.normalizeForCompare(e));
+        synchronized (IN_FLIGHT) {
+            for (String r : IN_FLIGHT.keySet()) {
+                if (exempt.contains(r)) continue;
+                if (n.equals(r) || n.startsWith(r + "/")
+                        || r.startsWith(n + "/")) return false;
+            }
+            registerLocked(uri);
+            return true;
+        }
     }
     static void unregisterInFlight(Collection<String> uris) {
-        if (uris != null) IN_FLIGHT.removeAll(uris);
+        if (uris == null) return;
+        synchronized (IN_FLIGHT) {
+            for (String u : uris) if (u != null) unregisterLocked(u);
+        }
     }
     static void unregisterInFlight(String uri) {
-        if (uri != null) IN_FLIGHT.remove(uri);
+        if (uri == null) return;
+        synchronized (IN_FLIGHT) { unregisterLocked(uri); }
+    }
+    private static void unregisterLocked(String uri) {
+        String n = FileOps.normalizeForCompare(uri);
+        Integer c = IN_FLIGHT.get(n);
+        if (c == null) return;
+        if (c <= 1) IN_FLIGHT.remove(n);
+        else IN_FLIGHT.put(n, c - 1);
     }
     static boolean isInFlight(String uri) {
-        return uri != null && IN_FLIGHT.contains(uri);
+        if (uri == null) return false;
+        synchronized (IN_FLIGHT) {
+            return !IN_FLIGHT.isEmpty()
+                    && overlapsLocked(FileOps.normalizeForCompare(uri));
+        }
     }
     static void notifyResult(Context ctx, String title, String text) {
         if (ctx == null) return;
@@ -72,8 +144,12 @@ final class TvTransferState {
             releaseLocks();
         }
     }
+    /** end() exactly once per copy, however many paths reach it. */
+    static void endOnce(Context ctx, AtomicBoolean ended) {
+        if (ended != null && !ended.compareAndSet(false, true)) return;
+        end(ctx);
+    }
     static void setCurrentFile(String name) { currentFile = name; }
-    static String currentFile() { return currentFile; }
     static void updateProgress(Context ctx, long done, long total) {}
     static boolean isCancelRequested() { return CANCEL.get(); }
     static void requestCancel() { CANCEL.set(true); }

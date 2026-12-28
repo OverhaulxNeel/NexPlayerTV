@@ -105,7 +105,7 @@ final class VideoIndex {
             MediaScannerConnection.scanFile(ctx.getApplicationContext(),
                     new String[]{path}, null, null);
         } catch (Exception e) {
-            Log.w(TAG, "media scan request failed for " + path, e);
+            NexLog.survived(TAG, "media scan request failed", e);
         }
     }
 
@@ -139,7 +139,7 @@ final class VideoIndex {
                 out.add(new Entry(m, c.getLong(iDate) * 1000L));
             }
         } catch (Exception e) {
-            Log.w(TAG, "MediaStore query failed; walking folders instead", e);
+            NexLog.survived(TAG, "MediaStore query failed; walking folders instead", e);
             return null;
         }
         return out;

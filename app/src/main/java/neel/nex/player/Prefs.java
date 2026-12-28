@@ -110,10 +110,24 @@ public class Prefs  extends PrefsMigrationChunk {
      *  PlayerActivity). It can contain play URIs with the SMB login
      *  embedded, so it must not outlive the verbose setting. */
     public static void deleteVlcLog(Context ctx) {
-        try { new java.io.File(ctx.getCacheDir(), "vlc.log").delete(); }
-        catch (Exception e) { NexLog.survived("delete vlc.log", e); }
-        // M8: any legacy shared-log copy goes with it, every time.
-        SecUtil.deleteSharedLog(ctx);
+        // D3: vlc.log + the shared copy, capped/rotated by
+        // DebugLog; none may outlive the verbose setting.
+        DebugLog.deleteAll(ctx);
+    }
+
+    // ---- network identity (gateway IP+MAC at last proven
+    // user connect, per host — SecUtil) ----
+    public String netIdentityFor(String host) {
+        String h = DataWipe.normalizeHost(host);
+        return h.isEmpty() ? "" : safeString(sp, "net_identity_" + h, "");
+    }
+    public void setNetIdentityFor(String host, String identity) {
+        String h = DataWipe.normalizeHost(host);
+        // A null identity (MAC unreadable right now) must never
+        // clobber a good recorded one. Only an explicit "" —
+        // the forget wipe — clears it.
+        if (h.isEmpty() || identity == null) return;
+        sp.edit().putString("net_identity_" + h, identity).apply();
     }
 
     // ---- v10 fast discovery ----
@@ -124,6 +138,12 @@ public class Prefs  extends PrefsMigrationChunk {
      *  remembering what we already found. */
     public Set<String> cachedServers() { return new HashSet<>(safeStringSet(sp, KEY_CACHED_SERVERS, new HashSet<>())); }
     public void setCachedServers(Set<String> v) { sp.edit().putStringSet(KEY_CACHED_SERVERS, v).apply(); }
+    /** When the remembered-server list was last written by a
+     *  complete scan (0 = never stamped). */
+    public long cachedServersAt() { return safeLong(sp, KEY_CACHED_SERVERS_AT, 0L); }
+    public void setCachedServersAt(long atMs) {
+        sp.edit().putLong(KEY_CACHED_SERVERS_AT, atMs).apply();
+    }
 
     /** Address of the server whose shares were listed most recently.
      *  Discovery sorts it first; it is remembered from real use, never
@@ -189,14 +209,14 @@ public class Prefs  extends PrefsMigrationChunk {
     // TV compatibility helpers (White/Dimm only).
     public boolean isDark() { return false; }
     public boolean isFavorite(String entry) {
-        return entry != null && favorites().contains(entry);
+        if (entry == null) return false;
+        String key = favoriteKey(entry);
+        for (String e : favorites()) if (favoriteKey(e).equals(key)) return true;
+        return false;
     }
     public void removeFavorite(String entry) {
         if (entry == null) return;
-        java.util.List<String> favs = favorites();
-        if (favs.remove(entry)) setFavorites(favs);
-        scrubFavoritesBak(key -> entry.equals(key)
-                || favoriteUri(entry).equals(key));
+        removeFavoriteUri(favoriteUri(entry));
     }
     public void removeServer(String host) {
         if (host == null || host.isEmpty()) return;

@@ -19,13 +19,10 @@
     <string name="player_playback_speed">Playback speed</string>
     <string name="player_speed_initial" translatable="false">1.0×</string>
     <string name="player_sleep_timer">Sleep timer</string>
-    <string name="player_rotate_screen">Rotate screen</string>
     <string name="player_next_episode">Next episode</string>
     <string name="player_next_episode_desc">Next episode: %1$s</string>
     <string name="player_time_zero" translatable="false">0:00</string>
     <string name="player_seek_keys_hint">Seek: Left / Right = ±3 min</string>
-    <string name="player_portrait">Portrait</string>
-    <string name="player_landscape">Landscape</string>
     <string name="player_jump_to_time">Jump to time</string>
     <string name="player_jump_to_time_title">Jump to Time</string>
     <string name="player_jump_to_time_message">Enter a time (mm:ss)</string>

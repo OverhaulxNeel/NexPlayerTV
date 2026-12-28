@@ -24,7 +24,8 @@ package neel.nex.player;
 abstract class SmbSetupSharesChunk extends SmbSetupListChunk {
     // Cross-chunk declarations (implemented in a later chunk).
     protected abstract void askCredentialsForServer(final String host, String prefillUser);
-    protected abstract void openShare(String host, String share, String user, String pass);
+    protected abstract void openShare(String host, String share, String user, String pass,
+                                      boolean explicitSignIn);
     protected void onServerClick(SmbClient.SmbServer server) {
         currentHost = server.address;
         // Saved credentials for this server? Use them first — but ONLY
@@ -35,9 +36,20 @@ abstract class SmbSetupSharesChunk extends SmbSetupListChunk {
         // marker only covers the no-saved-login tap right after
         // a forget, and only until it is answered once.
         String[] saved = new Prefs(this).credsFor(currentHost);
+        // M12: a saved login is auto-sent on tap only when this
+        // network is not provably a different one than the
+        // trusted record. Known-different = ask (the dialog
+        // prefilled with the saved user; answering it is an
+        // explicit sign-in). Unknown identity keeps the
+        // long-standing tap behaviour.
+        if (saved != null
+                && SecUtil.identityKnownDifferent(this, currentHost)) {
+            pendingUser = "";
+            pendingPass = "";
+            askCredentialsForServer(server.address, saved[0]);
+            return;
+        }
         if (saved != null) {
-            // Explicit tap on a saved server = user connect.
-            SecUtil.recordHomeIdentity(this);
             // Saved credentials exist: use them directly, silently, no
             // re-prompt — like VLC. Login alone, VLC handles the
             // rest: open the server root (smb://host/) in
@@ -46,7 +58,7 @@ abstract class SmbSetupSharesChunk extends SmbSetupListChunk {
             // after it. A wrong saved password re-prompts there.
             pendingUser = saved[0];
             pendingPass = saved[1];
-            openShare(currentHost, "", pendingUser, pendingPass);
+            openShare(currentHost, "", pendingUser, pendingPass, false);
         } else {
             // No saved login (including forgotten this session):
             // ask FIRST, live — the dialog's Guest button is the

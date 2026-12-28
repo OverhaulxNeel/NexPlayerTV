@@ -107,9 +107,13 @@ final class PlaybackLauncher {
             // when opening Local Network from Home.
             activity.sharesHost = SmbClient.hostOf(item.uri);
             String[] saved = new Prefs(activity).credsFor(activity.sharesHost);
+            // M12: known-different network = no silent saved
+            // login on tap; guest-first, then sign-in prompt.
+            if (saved != null && SecUtil.identityKnownDifferent(
+                    activity, activity.sharesHost)) saved = null;
             boolean haveSaved = saved != null;
             if (haveSaved) {
-                SecUtil.recordHomeIdentity(activity);
+                SecUtil.armIdentityRecord(activity.sharesHost);
                 activity.smbUser = saved[0]; activity.smbPass = saved[1];
             }
             if (!haveSaved) {
@@ -131,6 +135,20 @@ final class PlaybackLauncher {
             activity.showingShares = true;
             ((TextView) activity.findViewById(R.id.tvTitle)).setText("Shares on " + activity.sharesHost);
             activity.loadShares(activity.sharesHost);
+            return;
+        }
+        // H2 play/browse-time re-check: a DLNA row is only ever
+        // opened when it still passes confinement (private-IP
+        // http/upnp, no playlist, no .apk, no dot segment) —
+        // listing-time filtering alone must not be the only gate.
+        if (activity.mode == BrowserActivity.MODE_DLNA
+                && !(item.isDirectory
+                        ? DlnaClient.listable(item.uri)
+                        : DlnaClient.entryAllowed(item.name, item.uri))) {
+            NexLog.note("dlna entry refused at open: not confined");
+            Toast.makeText(activity,
+                    "This item can't be opened from here",
+                    Toast.LENGTH_SHORT).show();
             return;
         }
         if (item.isDirectory) {

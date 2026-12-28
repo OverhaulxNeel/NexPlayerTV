@@ -55,7 +55,7 @@ public class HomeGateGuardTest {
 
     @Test public void autoSitesUseGatedCreds() throws Exception {
         assertTrue(main("PrefsServersChunk.java")
-                .contains("SecUtil.trustedForAutoAuth(appCtx) ? credsFor(host) : null"));
+                .contains("SecUtil.trustedForAutoAuth(appCtx, host) ? credsFor(host) : null"));
         for (String f : new String[]{"FileOps.java", "FileCopier.java",
                 "FileCopierBatchStartChunk.java", "FileDeletePromptChunk.java",
                 "ApkDiagChunk.java"}) {
@@ -65,10 +65,11 @@ public class HomeGateGuardTest {
         // never in scan/probe/thumbnail code.
         for (String f : new String[]{"SmbScanChunk.java",
                 "ThumbnailLoader.java", "MediaAdapter.java"}) {
-            assertFalse(f, main(f).contains("recordHomeIdentity"));
+            assertFalse(f, main(f).contains("armIdentityRecord"));
         }
-        assertTrue(main("BrowserSignInChunk.java").contains("recordHomeIdentity"));
-        assertTrue(main("SmbSetupSharesChunk.java").contains("recordHomeIdentity"));
+        assertTrue(main("BrowserSignInChunk.java").contains("armIdentityRecordExplicit"));
+        assertTrue(main("BrowserSignInChunk.java").contains("recordIdentityIfArmed"));
+        assertTrue(main("SmbSetupCredsChunk.java").contains("armIdentityRecord"));
         // No SSID/location permission for the gate.
         String manifest = read("src/main/AndroidManifest.xml");
         assertFalse(manifest.contains("ACCESS_FINE_LOCATION"));

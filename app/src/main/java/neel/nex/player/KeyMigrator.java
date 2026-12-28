@@ -120,7 +120,7 @@ final class KeyMigrator {
                 // (Prefs.favoriteLabel), never the first '|'.
                 String title = Prefs.favoriteLabel(entry);
                 if (norm(uri).equals(ms.get(idx).from)) title = lastSegment(ms.get(idx).to);
-                snap.favorites.add(new Object[]{idx, title + "|" + moved});
+                snap.favorites.add(new Object[]{idx, Prefs.encodeFavorite(title, moved)});
             }
         } catch (Exception e) {
             NexLog.survived("capture remembered keys", e);
@@ -267,7 +267,7 @@ final class KeyMigrator {
                     if (moved != null) {
                         String title = Prefs.favoriteLabel(entry);
                         if (nk.equals(ms.get(idx).from)) title = lastSegment(ms.get(idx).to);
-                        addUnique(out, title + "|" + moved);
+                        addUnique(out, Prefs.encodeFavorite(title, moved));
                     }
                 }
                 continue; // snapshot case: re-added from the capture

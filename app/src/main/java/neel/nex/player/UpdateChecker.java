@@ -26,6 +26,30 @@ final class UpdateChecker {
             "https://api.github.com/repos/OverhaulxNeel/NexPlayerTV/releases/latest";
     static final String RELEASES_PAGE =
             "https://github.com/OverhaulxNeel/NexPlayerTV/releases/latest";
+    /** B-10: only this repo's release assets may be downloaded,
+     *  and only this repo's pages opened — a tampered/compromised
+     *  API response or stored pref cannot steer the updater to
+     *  another host/repo. Pure; unit-tested. */
+    static final String TRUSTED_APK_PREFIX =
+            "https://github.com/OverhaulxNeel/NexPlayerTV/releases/download/";
+    static final String TRUSTED_REPO_PREFIX =
+            "https://github.com/OverhaulxNeel/NexPlayerTV/";
+    static boolean trustedApkUrl(String url) {
+        return url != null && url.startsWith(TRUSTED_APK_PREFIX)
+                && url.length() > TRUSTED_APK_PREFIX.length();
+    }
+    static boolean trustedReleaseUrl(String url) {
+        return url != null && url.startsWith(TRUSTED_REPO_PREFIX);
+    }
+    /** B-04 monotonicity, pure: strictly newer versionCode only.
+     *  Equal is a reinstall/re-tag, not an update. */
+    static String versionRefusal(long archiveVersionCode,
+                                 long installedVersionCode) {
+        if (archiveVersionCode > installedVersionCode) return null;
+        return "That APK is version " + archiveVersionCode
+                + ", which is not newer than the installed version "
+                + installedVersionCode + ", so it will not be installed.";
+    }
 
     static final class Result {
         boolean ok;
@@ -107,13 +131,18 @@ final class UpdateChecker {
             conn = (HttpURLConnection) new URL(LATEST_RELEASE_API).openConnection();
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(8000);
+            // M11: API endpoint is fixed; a redirect is not followed
+            // to some other host.
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("Accept", "application/vnd.github+json");
             conn.setRequestProperty("User-Agent", "NexPlayer/" + versionName);
             if (conn.getResponseCode() == HttpURLConnection.HTTP_OK) {
                 JSONObject json = new JSONObject(readAll(conn.getInputStream()));
                 String tag = json.optString("tag_name", null);
                 r.tag = tag == null ? null : tag.trim();
-                r.releaseUrl = json.optString("html_url", null);
+                String htmlUrl = json.optString("html_url", null);
+                r.releaseUrl = trustedReleaseUrl(htmlUrl)
+                        ? htmlUrl : RELEASES_PAGE;
                 r.changelog = json.optString("body", null);
                 JSONArray assets = json.optJSONArray("assets");
                 int bestScore = -1;
@@ -124,13 +153,16 @@ final class UpdateChecker {
                         String name = a.optString("name", "");
                         String url = a.optString("browser_download_url", "");
                         if (!name.toLowerCase(Locale.US).endsWith(".apk")) continue;
-                        if (!url.startsWith("https://")) continue;
+                        if (!trustedApkUrl(url)) continue;
+                        long assetSize = a.optLong("size", 0);
+                        if (assetSize < 0
+                                || assetSize > ApkInstaller.MAX_APK_BYTES) continue;
                         int score = apkAssetScore(name, r.tag);
                         if (score > bestScore) {
                             bestScore = score;
                             r.apkName = name;
                             r.apkUrl = url;
-                            r.apkSize = a.optLong("size", 0);
+                            r.apkSize = assetSize;
                         }
                     }
                 }
@@ -144,11 +176,21 @@ final class UpdateChecker {
         return r;
     }
 
+    /** Hard cap + total deadline (M11): oversize or trickling
+     *  responses fail the fetch instead of parsing truncated JSON
+     *  as success. */
     private static String readAll(InputStream in) throws java.io.IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
         int n;
-        while ((n = in.read(buf)) > 0 && out.size() < 2 * 1024 * 1024) {
+        long deadline = System.nanoTime() + 20_000_000_000L;
+        while ((n = in.read(buf)) > 0) {
+            if (System.nanoTime() > deadline) {
+                throw new java.io.IOException("update check timed out");
+            }
+            if (out.size() + n > 2 * 1024 * 1024) {
+                throw new java.io.IOException("update response too large");
+            }
             out.write(buf, 0, n);
         }
         return new String(out.toByteArray(), StandardCharsets.UTF_8);
@@ -226,8 +268,10 @@ final class UpdateChecker {
     }
 
     static String safeFileName(String name) {
-        String n = name == null ? "NexPlayer.apk" : name.trim();
+        String n = ApkInstaller.sanitizeForDisplay(
+                name == null ? "" : name.trim(), 128);
         n = n.replace('/', '_').replace('\\', '_');
+        while (n.startsWith(".")) n = n.substring(1);
         if (n.isEmpty() || n.equals(".") || n.equals("..")) n = "NexPlayer.apk";
         if (!n.toLowerCase(Locale.US).endsWith(".apk")) n += ".apk";
         return n;

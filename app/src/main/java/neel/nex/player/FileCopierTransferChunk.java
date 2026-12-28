@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import jcifs.smb.SmbFile;
 
 /**
  * v2.4-phone: copy ONE file to another folder — every direction:
@@ -46,13 +47,14 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
             String destFileUri, boolean destIsSmb, Creds destCreds, SmbClient smb,
             java.util.concurrent.atomic.AtomicBoolean cancelled,
             java.util.concurrent.atomic.AtomicLong sharedCopied, long totalBytes,
-            CopySheet progress, long size) {
+            CopySheet progress, long size, boolean overwriteAllowed) {
         // v3.4.1-phone: tell the foreground service which file is
         // moving, so its notification names it (single copies and
         // every file of a batch funnel through here).
         TvTransferState.setCurrentFile(src != null ? src.name : null);
         String r = transferBytes(activity, src, srcCreds, destFileUri, destIsSmb, destCreds,
-                smb, cancelled, sharedCopied, totalBytes, progress, size);
+                smb, cancelled, sharedCopied, totalBytes, progress, size,
+                overwriteAllowed);
         // v3.4: tell Android's media catalogue about a video that
         // landed on this device, so All Videos (which reads that
         // catalogue) shows it straight away.
@@ -62,38 +64,312 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
         return r;
     }
 
+    /** D2/D11 temp-rename transfer. Bytes land in a uniquely
+     *  named sibling temp file (CREATE_NEW reservation; local
+     *  NOFOLLOW_LINKS open on API 26+), never in the destination:
+     *  the destination is not truncated before setup, during the
+     *  copy, or on failure/cancel — a pre-existing overwrite
+     *  target survives any failed copy byte-for-byte. Only after
+     *  the temp length matches the expected size AND the source
+     *  size/mtime are re-checked unchanged is the temp renamed
+     *  over the destination (no-replace unless the user authorised
+     *  overwrite, so a destination created after the conflict
+     *  check — the keep-both race — is never clobbered). */
     protected static String transferBytes(Activity activity, MediaItem src, Creds srcCreds,
             String destFileUri, boolean destIsSmb, Creds destCreds, SmbClient smb,
             java.util.concurrent.atomic.AtomicBoolean cancelled,
             java.util.concurrent.atomic.AtomicLong sharedCopied, long totalBytes,
-            CopySheet progress, long size) {
-        // Decision captured ONCE per transfer, at creation, from
-        // the persisted mode: the parallel attempt, its probe and
-        // worker connections, and any sequential fallback all use
-        // this same mode. A Settings change mid-transfer applies
-        // to the next transfer only, never half of this one.
+            CopySheet progress, long size, boolean overwriteAllowed) {
+        // TV: signing mode captured ONCE per transfer; parallel
+        // setup and any sequential fallback share the decision.
         final String signingMode = copySigningMode(activity);
-        if (src.isSmb || destIsSmb) {
-            // Judge signing by this log line, not by speed.
-            // Mode + both decisions only — no host, user or secret.
-            Log.i("NexPlayer", "copy signing mode=" + signingMode
-                    + " browseSigning=" + SmbSigning.jcifsSigned(signingMode)
-                    + " copySigning=" + SmbSigning.copySigned(signingMode));
+        Log.i("NexPlayer", "copy signing mode=" + signingMode
+                + " browseSigning=" + SmbSigning.jcifsSigned(signingMode)
+                + " copySigning=" + SmbSigning.copySigned(signingMode));
+        long[] before = statSource(src, srcCreds, smb); // {size, mtime}, -1/0 unknown
+        long expected = before[0] >= 0 ? before[0] : size;
+        String tempUri = null;
+        try {
+            tempUri = createTempSibling(destFileUri, destIsSmb, destCreds, smb);
+        } catch (Exception e) {
+            return FileCopierBatchStartChunk.classifyError(e, false);
         }
-        if (size >= PARALLEL_MIN_SIZE && (src.isSmb || destIsSmb)) {
-            String r = tryParallelTransfer(activity, src, srcCreds, destFileUri, destIsSmb,
-                    destCreds, smb, cancelled, sharedCopied, totalBytes, progress, size,
-                    signingMode);
-            if (r == null) return null;
-            if (!PARALLEL_FALLBACK.equals(r)) return r;
-            // Setup failed before any byte was written — fall
-            // through to the sequential copy under the SAME
-            // captured mode, which fails honestly if the problem
-            // is real.
+        long copiedBefore = sharedCopied.get();
+        String r;
+        if (expected >= PARALLEL_MIN_SIZE && (src.isSmb || destIsSmb)) {
+            r = tryParallelTransfer(activity, src, srcCreds, tempUri, destIsSmb,
+                    destCreds, smb, cancelled, sharedCopied, totalBytes, progress,
+                    expected, signingMode);
+            if (PARALLEL_FALLBACK.equals(r)) {
+                // Setup failed before any byte was written — fall
+                // through to the sequential copy into the same temp
+                // (it truncates the temp only), which fails honestly
+                // if the problem is real.
+                r = sequentialTransfer(activity, src, srcCreds, tempUri, destIsSmb,
+                        destCreds, smb, cancelled, sharedCopied, totalBytes, progress,
+                        signingMode);
+            }
+        } else {
+            r = sequentialTransfer(activity, src, srcCreds, tempUri, destIsSmb,
+                    destCreds, smb, cancelled, sharedCopied, totalBytes, progress,
+                        signingMode);
         }
-        return sequentialTransfer(activity, src, srcCreds, destFileUri, destIsSmb,
-                destCreds, smb, cancelled, sharedCopied, totalBytes, progress,
-                signingMode);
+        if (FileCopier.isCancelled(cancelled)) {
+            deleteTempQuietly(tempUri, destIsSmb, destCreds, smb);
+            return null; // cancel convention: caller checks the flag
+        }
+        if (r != null) {
+            deleteTempQuietly(tempUri, destIsSmb, destCreds, smb);
+            return r;
+        }
+        // Verify before the destination is touched at all.
+        long copied = sharedCopied.get() - copiedBefore;
+        String verifyFail = verifyTransfer(src, srcCreds, smb, before, expected,
+                copied, tempUri, destIsSmb, destCreds);
+        if (verifyFail != null) {
+            deleteTempQuietly(tempUri, destIsSmb, destCreds, smb);
+            return verifyFail;
+        }
+        if (FileCopier.isCancelled(cancelled)) {
+            deleteTempQuietly(tempUri, destIsSmb, destCreds, smb);
+            return null;
+        }
+        try {
+            renameTempToDest(tempUri, destFileUri, destIsSmb, destCreds, smb,
+                    overwriteAllowed);
+        } catch (Exception e) {
+            // Rollback-failed overwrite keeps both files:
+            // deleting the temp would destroy the new copy.
+            if (e.getMessage() == null
+                    || !e.getMessage().contains("kept as"))
+                deleteTempQuietly(tempUri, destIsSmb, destCreds, smb);
+            return FileCopierBatchStartChunk.classifyError(e, false);
+        }
+        return null;
+    }
+
+    /** {size, mtimeMillis} of the source right now; {-1, 0} when
+     *  it cannot be statted (the copy itself then fails honestly,
+     *  or length verification falls back to bytes copied). */
+    protected static long[] statSource(MediaItem src, Creds srcCreds, SmbClient smb) {
+        try {
+            if (src.isSmb) {
+                SmbFile f = smb.openFile(src.uri, srcCreds.user, srcCreds.pass);
+                long mt = 0;
+                try { mt = f.getLastModified(); } catch (Exception ignored) {}
+                return new long[]{f.length(), mt};
+            }
+            File f = new File(src.uri);
+            if (!f.isFile()) return new long[]{-1, 0};
+            return new long[]{f.length(), f.lastModified()};
+        } catch (Exception e) {
+            return new long[]{-1, 0};
+        }
+    }
+
+    protected static long statLength(String uri, boolean isSmb,
+                                     Creds creds, SmbClient smb) {
+        try {
+            if (isSmb) return smb.openFile(uri, creds.user, creds.pass).length();
+            File f = new File(uri);
+            return f.isFile() ? f.length() : -1;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    /** D2: final verification. Temp length must equal the expected
+     *  size (or bytes copied when the size was unknowable), bytes
+     *  copied must equal the expected size, and the source must
+     *  not have changed size/mtime during the copy. Null = good. */
+    protected static String verifyTransfer(MediaItem src, Creds srcCreds,
+            SmbClient smb, long[] before, long expected, long copied,
+            String tempUri, boolean destIsSmb, Creds destCreds) {
+        long want = expected >= 0 ? expected : copied;
+        if (expected >= 0 && copied != expected) {
+            return "The copy did not finish cleanly ("
+                    + copied + " of " + expected
+                    + " bytes) — the destination was left unchanged.";
+        }
+        long tempLen = statLength(tempUri, destIsSmb, destCreds, smb);
+        if (tempLen != want) {
+            return "The copied file could not be verified ("
+                    + tempLen + " of " + want
+                    + " bytes) — the destination was left unchanged.";
+        }
+        long[] after = statSource(src, srcCreds, smb);
+        if (before[0] >= 0 && after[0] >= 0 && after[0] != before[0]) {
+            return "The source changed while copying, so the copy "
+                    + "was discarded and the destination left unchanged.";
+        }
+        if (before[1] > 0 && after[1] > 0 && after[1] != before[1]) {
+            return "The source changed while copying, so the copy "
+                    + "was discarded and the destination left unchanged.";
+        }
+        return null;
+    }
+
+    /** Sibling temp URI for a destination (same folder, so the
+     *  final rename never crosses filesystems/shares). Pure. */
+    static String tempSiblingUri(String destFileUri, String unique) {
+        String name = ".nex-copy-" + unique + ".tmp";
+        int slash = destFileUri.lastIndexOf('/');
+        return slash >= 0 ? destFileUri.substring(0, slash + 1) + name : name;
+    }
+
+    /** Reserve the temp file atomically (CREATE_NEW semantics:
+     *  File.createNewFile locally, SmbFile.createNewFile on SMB —
+     *  both fail rather than follow/truncate an existing name,
+     *  including a planted symlink). Retries on name collision. */
+    protected static String createTempSibling(String destFileUri, boolean destIsSmb,
+            Creds destCreds, SmbClient smb) throws Exception {
+        Exception last = null;
+        for (int i = 0; i < 20; i++) {
+            String temp = tempSiblingUri(destFileUri,
+                    java.util.UUID.randomUUID().toString());
+            try {
+                if (destIsSmb) {
+                    // JCIFS createNewFile() is void: it throws
+                    // when the name already exists (FILE_CREATE),
+                    // so reaching the return means we created it.
+                    smb.openFile(temp, destCreds.user, destCreds.pass)
+                            .createNewFile();
+                    return temp;
+                }
+                if (new File(temp).createNewFile()) return temp;
+            } catch (Exception e) {
+                // Retry only a name collision; auth/permission
+                // /network failures are real and must surface
+                // now, not after 20 identical attempts.
+                String m = String.valueOf(e.getMessage());
+                if (!m.contains("COLLISION")
+                        && !m.toLowerCase(java.util.Locale.ROOT)
+                                .contains("already exists")) throw e;
+                last = e;
+            }
+        }
+        throw last != null ? last
+                : new java.io.IOException("could not create a temporary file");
+    }
+
+    protected static void deleteTempQuietly(String tempUri, boolean destIsSmb,
+            Creds destCreds, SmbClient smb) {
+        if (tempUri == null) return;
+        try {
+            if (destIsSmb) {
+                smb.openFile(tempUri, destCreds.user, destCreds.pass).delete();
+            } else {
+                new File(tempUri).delete();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    /** Rename the verified temp onto the destination. Without
+     *  overwrite authorisation this is no-replace: a destination
+     *  that appeared after the conflict check fails the rename
+     *  instead of being clobbered (D11 keep-both race). With
+     *  authorisation, local is an atomic replace (API 26+);
+     *  SMB / older Android swap via a backup name and roll back
+     *  on failure, so the old destination is never lost to a
+     *  half-finished rename. */
+    protected static void renameTempToDest(String tempUri, String destFileUri,
+            boolean destIsSmb, Creds destCreds, SmbClient smb,
+            boolean overwriteAllowed) throws Exception {
+        if (destIsSmb) {
+            SmbFile tmp = smb.openFile(tempUri, destCreds.user, destCreds.pass);
+            SmbFile dst = smb.openFile(destFileUri, destCreds.user, destCreds.pass);
+            if (!dst.exists()) {
+                tmp.renameTo(dst);
+                return;
+            }
+            if (!overwriteAllowed) {
+                throw new java.io.IOException(
+                        "a file with that name already exists at the destination");
+            }
+            if (dst.isDirectory()) {
+                throw new java.io.IOException(
+                        "a folder with that name already exists at the destination");
+            }
+            String backupUri = tempSiblingUri(destFileUri,
+                    "old-" + java.util.UUID.randomUUID().toString());
+            SmbFile backup = smb.openFile(backupUri, destCreds.user, destCreds.pass);
+            dst.renameTo(backup);
+            try {
+                tmp.renameTo(dst);
+            } catch (Exception e) {
+                try {
+                    backup.renameTo(dst);
+                } catch (Exception rollbackFailed) {
+                    // Old file is the .nex-copy-old-* backup,
+                    // new copy is the temp: keep BOTH, say so.
+                    throw new java.io.IOException(
+                            "overwrite failed; old file kept as "
+                            + backupUri + ", new copy kept as "
+                            + tempUri, e);
+                }
+                throw e;
+            }
+            try {
+                backup.delete();
+                if (backup.exists())
+                    NexLog.note("NexPlayer",
+                            "overwrite backup left: " + backupUri);
+            } catch (Exception ignored) {}
+            return;
+        }
+        File tmp = new File(tempUri);
+        File dst = new File(destFileUri);
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            try {
+                if (overwriteAllowed) {
+                    java.nio.file.Files.move(tmp.toPath(), dst.toPath(),
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } else {
+                    java.nio.file.Files.move(tmp.toPath(), dst.toPath(),
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                }
+                return;
+            } catch (java.io.IOException
+                    | UnsupportedOperationException e) {
+                // FAT/USB/FUSE quirk (EPERM etc.): destination
+                // untouched, fall through to rename/backup-swap
+                // below with the same replace semantics. A
+                // no-replace collision also lands here and is
+                // re-refused by the existence check below.
+                if (!tmp.exists()) throw e;
+            }
+        }
+        // API 24/25: no java.nio.file. rename(2) replaces an
+        // existing file (and replaces a symlink itself, never its
+        // target), so no-replace needs an existence check first —
+        // lstat sees even a dangling symlink.
+        if (!overwriteAllowed && localExistsNoFollow(dst)) {
+            throw new java.io.IOException(
+                    "a file with that name already exists at the destination");
+        }
+        if (tmp.renameTo(dst)) return;
+        if (overwriteAllowed && dst.isFile()) {
+            File backup = new File(tempSiblingUri(destFileUri,
+                    "old-" + java.util.UUID.randomUUID().toString()));
+            if (dst.renameTo(backup)) {
+                if (tmp.renameTo(dst)) {
+                    backup.delete();
+                    return;
+                }
+                backup.renameTo(dst); // roll back
+            }
+        }
+        throw new java.io.IOException("could not move the copied file into place");
+    }
+
+    protected static boolean localExistsNoFollow(File f) {
+        try {
+            android.system.Os.lstat(f.getAbsolutePath());
+            return true;
+        } catch (Exception e) {
+            return f.exists();
+        }
     }
 
     /** The original sequential copy (one request at a time), kept
@@ -170,6 +446,27 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
                                         SmbClient.decodeSmbPath(destFileUri)))[2])
                         : smb.openFileInContext(destFileUri, destCreds.user,
                                 destCreds.pass, copyCtx).getOutputStream();
+            } else if (android.os.Build.VERSION.SDK_INT >= 26) {
+                // D11: the temp was reserved CREATE_NEW; open it
+                // NOFOLLOW_LINKS so a swapped-in symlink is refused
+                // instead of written through.
+                try {
+                    out = java.nio.file.Files.newOutputStream(
+                            new File(destFileUri).toPath(),
+                            java.nio.file.StandardOpenOption.WRITE,
+                            java.nio.file.StandardOpenOption
+                                    .TRUNCATE_EXISTING,
+                            java.nio.file.LinkOption.NOFOLLOW_LINKS);
+                } catch (java.io.IOException
+                        | UnsupportedOperationException e) {
+                    // FAT/FUSE may not support NOFOLLOW: temp
+                    // is a fresh UUID name; refuse a symlink,
+                    // else plain stream.
+                    if (FileOps.isSymlink(new File(destFileUri)))
+                        throw e;
+                    out = new FileOutputStream(
+                            new File(destFileUri));
+                }
             } else {
                 out = new FileOutputStream(new File(destFileUri));
             }
@@ -217,35 +514,11 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
         } catch (Exception e) {
             return PARALLEL_FALLBACK;
         }
-        // Create/truncate the destination first, with the same call
-        // the sequential copy uses (SmbFileOutputStream opens
-        // O_CREAT|O_TRUNC; FileOutputStream truncates) — so
-        // overwrite semantics are identical, including dropping a
-        // longer stale tail. If this fails, fall back: the
-        // sequential copy reports the real reason.
-        jcifs.CIFSContext truncateCtx = null;
-        try {
-            if (destIsSmb) {
-                // Destination creation is part of the copy, so it
-                // follows the copy signing decision too.
-                truncateCtx = smb.newWorkerContext(signingMode);
-                if (truncateCtx == null && (SmbSigning.copySigned(signingMode)
-                        || !smb.jcifsStarted()
-                        || smb.baseSigning() != SmbSigning.copySigned(signingMode))) {
-                    // Probe before truncate: never truncate dest then
-                    // discover the copy context cannot be built.
-                    return PARALLEL_FALLBACK;
-                }
-                smb.openFileInContext(destFileUri, destCreds.user,
-                        destCreds.pass, truncateCtx).getOutputStream().close();
-            } else {
-                new java.io.FileOutputStream(new File(destFileUri)).close();
-            }
-        } catch (Exception e) {
-            return PARALLEL_FALLBACK;
-        } finally {
-            SmbClient.closeWorkerContext(truncateCtx);
-        }
+        // D2: NO truncate-first. destFileUri here is the reserved
+        // sibling temp (transferBytes created it CREATE_NEW); the
+        // real destination is untouched until the verified temp
+        // is renamed over it. Setup failure below falls back to
+        // sequential into the same temp.
         // v3.5.1-phone — probe the SMBJ engine FIRST (one
         // connection per SMB side), because the worker count and
         // chunk size now depend on the engine AND the direction:
@@ -281,6 +554,11 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
         final boolean uploadSmbj = useSmbj && destIsSmb;
         final int chunkSize = uploadSmbj
                 ? PARALLEL_UPLOAD_CHUNK_SIZE_SMBJ : PARALLEL_CHUNK_SIZE;
+        // D12: absurd server-reported sizes must not overflow the
+        // chunk count; sequential streaming handles them honestly.
+        if (size < 0 || size / chunkSize > 100_000_000L) {
+            return PARALLEL_FALLBACK;
+        }
         final int totalChunks = (int) ((size + chunkSize - 1) / chunkSize);
         final int workers = Math.min(uploadSmbj
                 ? PARALLEL_UPLOAD_WORKERS_SMBJ : PARALLEL_WORKERS, totalChunks);
@@ -409,11 +687,42 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
         }
         pool.shutdown();
         try {
-            // No timeout: workers always exit (the chunk loop ends,
-            // or cancel/failure stops them). A stuck SMB request is
-            // bounded by jcifs' own 3 s timeouts, so a wait here
-            // cannot hang forever.
-            pool.awaitTermination(Long.MAX_VALUE, java.util.concurrent.TimeUnit.MILLISECONDS);
+            // D12 bounded wait with escalation. The old unbounded
+            // await assumed JCIFS 3 s timeouts bound every stuck
+            // request, but this path also runs SMBJ and local
+            // random-access I/O, where a blocked read/write ignores
+            // the cancel flag — a hostile/slow server could pin the
+            // transfer thread, foreground service, locks and the
+            // in-flight registration despite Cancel. Now: poll in
+            // 1 s slices; once cancelled/failed, give workers a
+            // short grace, then CLOSE their streams/connections to
+            // unblock the I/O, interrupt, and wait one final bounded
+            // grace. Workers are daemon threads, so even a worker
+            // that still will not die cannot pin the transfer.
+            long escalateAt = 0;
+            boolean escalated = false;
+            while (!pool.awaitTermination(1,
+                    java.util.concurrent.TimeUnit.SECONDS)) {
+                boolean stopping = FileCopier.isCancelled(cancelled)
+                        || failure.get() != null;
+                if (!stopping) continue;
+                long now = System.currentTimeMillis();
+                if (escalateAt == 0) escalateAt = now + 5000;
+                if (!escalated && now >= escalateAt) {
+                    escalated = true;
+                    closeChunkIOs(srcIOs);
+                    closeChunkIOs(dstIOs);
+                    closeSmbjCopies(srcSmbj);
+                    closeSmbjCopies(dstSmbj);
+                    closeWorkerContexts(workerCtxs);
+                    pool.shutdownNow();
+                    escalateAt = now + 10000;
+                } else if (escalated && now >= escalateAt) {
+                    failure.compareAndSet(null,
+                            "The copy did not stop cleanly and was abandoned.");
+                    break;
+                }
+            }
         } catch (InterruptedException e) {
             cancelled.set(true);
             pool.shutdownNow();
@@ -442,25 +751,6 @@ abstract class FileCopierTransferChunk extends FileCopierRunChunk {
                 ctxs[i] = null;
             }
         }
-    }
-
-    /** Best-effort removal of a partial destination file after a
-     *  cancel or a failure. Never reports — the copy result is
-     *  what matters, not the cleanup. */
-    protected static void deletePartial(final Activity activity, final SmbClient smb,
-                                      final String destFileUri, final boolean destIsSmb,
-                                      final Creds destCreds) {
-        new Thread(new Runnable() {
-            @Override public void run() {
-                try {
-                    if (destIsSmb) {
-                        smb.openFile(destFileUri, destCreds.user, destCreds.pass).delete();
-                    } else {
-                        new File(destFileUri).delete();
-                    }
-                } catch (Exception ignored) {}
-            }
-        }).start();
     }
 
     /** First free "name (n).ext" in the destination folder — the

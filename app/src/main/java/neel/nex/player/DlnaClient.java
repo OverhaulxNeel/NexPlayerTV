@@ -5,7 +5,6 @@ import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Log;
 
 import org.videolan.libvlc.LibVLC;
 import org.videolan.libvlc.Media;
@@ -39,6 +38,13 @@ final class DlnaClient {
     private static final long LIST_TIMEOUT_MS = 15_000;
     private static final long DISCOVER_WAIT_MS = 5_000;
     private static final long PARSED_GRACE_MS = 500;
+    /** Generous caps (phone LanMedia): a hostile/broken server
+     *  streaming entries forever must not grow the list (and
+     *  the UI) without bound. Far above any real count. */
+    static final int MAX_LIST_ENTRIES = 5_000;
+    static final int MAX_DISCOVERED_SERVERS = 512;
+    private static final java.util.regex.Pattern OCTET =
+            java.util.regex.Pattern.compile("\\d{1,3}");
     private static final String TAG = "NexDlna";
     private static final String[] VIDEO_EXT = {
             "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "3gp", "ts", "m2ts", "vob"};
@@ -70,6 +76,8 @@ final class DlnaClient {
 
     private static String kindByExt(String e) {
         if (e == null) return null;
+        // H2: playlist/manifest types are never playable rows.
+        if (NetworkGuard.isPlaylistName("x." + e)) return "other";
         for (String v : VIDEO_EXT) if (v.equals(e)) return "video";
         for (String a : AUDIO_EXT) if (a.equals(e)) return "audio";
         for (String i : IMAGE_EXT) if (i.equals(e)) return "other";
@@ -109,36 +117,75 @@ final class DlnaClient {
     static String serverName(String title) {
         String t = title == null ? "" : title.trim();
         while (t.endsWith(":")) t = t.substring(0, t.length() - 1).trim();
+        t = NetworkGuard.capDisplay(t, 128);
         return t.isEmpty() ? "Media server" : t;
     }
 
     /** upnp:// or http:// with a literal private / link-local
-     *  address; no login, no host names (phone LanMedia rule). */
+     *  address (10/8, 172.16/12, 192.168/16, 169.254/16,
+     *  fe80::/10, fc00::/7); no login, no host names, no
+     *  controls/spaces/backslashes (parser differential), a
+     *  real port grammar, and no leading-zero octet spelling
+     *  (octal ambiguity). Phone LanMedia.listable, verbatim. */
     static boolean listable(String uri) {
-        if (uri == null) return false;
+        if (uri == null || uri.length() > 4096) return false;
+        for (int i = 0; i < uri.length(); i++) {
+            char c = uri.charAt(i);
+            if (c <= 0x20 || c == 0x7f || c == '\\') return false;
+        }
         String rest;
         if (uri.startsWith("upnp://")) rest = uri.substring(7);
         else if (uri.startsWith("http://")) rest = uri.substring(7);
         else return false;
-        int slash = rest.indexOf('/');
-        String auth = slash >= 0 ? rest.substring(0, slash) : rest;
-        int q = auth.indexOf('?');
-        if (q >= 0) auth = auth.substring(0, q);
+        int end = rest.length();
+        for (char sep : new char[] {'/', '?', '#'}) {
+            int i = rest.indexOf(sep);
+            if (i >= 0 && i < end) end = i;
+        }
+        String auth = rest.substring(0, end);
         if (auth.isEmpty() || auth.indexOf('@') >= 0) return false;
         if (auth.startsWith("[")) {
             int close = auth.indexOf(']');
             if (close < 0) return false;
-            String v6 = auth.substring(1, close).toLowerCase(Locale.ROOT);
-            return v6.startsWith("fe8") || v6.startsWith("fe9") || v6.startsWith("fea")
-                    || v6.startsWith("feb") || v6.startsWith("fc") || v6.startsWith("fd");
+            String tail = auth.substring(close + 1);
+            if (!tail.isEmpty()
+                    && !(tail.startsWith(":") && validPort(tail.substring(1))))
+                return false;
+            return NetworkGuard.isPrivateIpv6(auth.substring(1, close));
         }
         int colon = auth.indexOf(':');
         String host = colon >= 0 ? auth.substring(0, colon) : auth;
+        if (colon >= 0 && !validPort(auth.substring(colon + 1)))
+            return false;
+        return isPrivateV4(host);
+    }
+
+    /** Port grammar: digits only, 1-65535, no leading-zero
+     *  ambiguity beyond a single zero (rejected: port 0). */
+    static boolean validPort(String port) {
+        if (port == null || port.isEmpty() || port.length() > 5)
+            return false;
+        for (int i = 0; i < port.length(); i++)
+            if (!Character.isDigit(port.charAt(i))) return false;
+        if (port.length() > 1 && port.charAt(0) == '0') return false;
+        int v = Integer.parseInt(port);
+        return v >= 1 && v <= 65535;
+    }
+
+    /** THE shared private-IPv4 check (DLNA listable + SMB host
+     *  resolver + discovery): a literal dotted quad in 10/8,
+     *  172.16/12, 192.168/16 or 169.254/16. A leading-zero
+     *  octet ("010.0.0.1") is REJECTED, never decimal-parsed:
+     *  some resolvers read it as octal, so a host that looks
+     *  private here could reach a public address there. */
+    static boolean isPrivateV4(String host) {
+        if (host == null) return false;
         String[] p = host.split("\\.", -1);
         if (p.length != 4) return false;
         int[] o = new int[4];
         for (int i = 0; i < 4; i++) {
-            if (!p[i].matches("\\d{1,3}")) return false;
+            if (!OCTET.matcher(p[i]).matches()) return false;
+            if (p[i].length() > 1 && p[i].charAt(0) == '0') return false;
             o[i] = Integer.parseInt(p[i]);
             if (o[i] > 255) return false;
         }
@@ -146,6 +193,38 @@ final class DlnaClient {
                 || (o[0] == 172 && o[1] >= 16 && o[1] <= 31)
                 || (o[0] == 192 && o[1] == 168)
                 || (o[0] == 169 && o[1] == 254);
+    }
+
+    /** True for a dotted-quad lookalike carrying a leading-zero
+     *  octet — the spelling isPrivateV4 refuses and a typed host
+     *  must be told about instead of silently reinterpreted. */
+    static boolean hasLeadingZeroOctet(String host) {
+        if (host == null) return false;
+        String[] p = host.trim().split("\\.", -1);
+        if (p.length != 4) return false;
+        boolean leading = false;
+        for (String octet : p) {
+            if (!OCTET.matcher(octet).matches()) return false;
+            if (octet.length() > 1 && octet.charAt(0) == '0') leading = true;
+        }
+        return leading;
+    }
+
+    /** A sub-entry a server may list into the browser/player:
+     *  the same private-IP validation as a server root, no dot
+     *  segment, never a playlist/manifest (it can name
+     *  arbitrary hosts/schemes when followed natively) and
+     *  never an .apk — by URI path or by title, including
+     *  %-encoded / ';'-parameter / NUL evasions. Phone
+     *  LanMedia.entryAllowed, verbatim. */
+    static boolean entryAllowed(String title, String uri) {
+        if (!listable(uri)) return false;
+        if (NetworkGuard.hasDotSegment(uri)) return false;
+        if (NetworkGuard.isPlaylistName(uri)
+                || NetworkGuard.isPlaylistName(title)) return false;
+        if (NetworkGuard.looksLikeApk(path(uri))
+                || NetworkGuard.looksLikeApk(title)) return false;
+        return true;
     }
 
     private static boolean empty(String s) { return s == null || s.trim().isEmpty(); }
@@ -178,7 +257,7 @@ final class DlnaClient {
                 multicastLock.acquire();
             }
         } catch (Throwable t) {
-            Log.w(TAG, "multicast lock failed", t);
+            NexLog.survived(TAG, "multicast lock failed", t);
         }
         try {
             discoverer = new MediaDiscoverer(lib, "upnp");
@@ -186,7 +265,7 @@ final class DlnaClient {
             servers.setEventListener(DlnaClient::onServerEvent, null);
             discoverer.start();
         } catch (Throwable t) {
-            Log.w(TAG, "dlna discovery failed", t);
+            NexLog.survived(TAG, "dlna discovery failed", t);
         }
     }
 
@@ -195,7 +274,11 @@ final class DlnaClient {
         MediaItem item = toServerItem(ev.media);
         if (item == null) return;
         synchronized (DlnaClient.class) {
-            if (ev.type == MediaList.Event.ItemAdded) FOUND.put(item.uri, item);
+            if (ev.type == MediaList.Event.ItemAdded) {
+                if (FOUND.size() < MAX_DISCOVERED_SERVERS
+                        || FOUND.containsKey(item.uri))
+                    FOUND.put(item.uri, item);
+            }
             else if (ev.type == MediaList.Event.ItemDeleted) FOUND.remove(item.uri);
         }
     }
@@ -258,6 +341,7 @@ final class DlnaClient {
             subs.setEventListener(ev -> {
                 if (ev == null) return;
                 if (ev.type == MediaList.Event.ItemAdded && ev.media != null) {
+                    if (out.size() >= MAX_LIST_ENTRIES) return;
                     MediaItem e = toEntry(ev.media);
                     if (e != null) out.add(e);
                 } else if (ev.type == MediaList.Event.EndReached) {
@@ -270,7 +354,7 @@ final class DlnaClient {
                     main.postDelayed(done::countDown, PARSED_GRACE_MS);
                 }
             });
-            if (!media.parseAsync(IMedia.Parse.ParseNetwork, 0)) return new ArrayList<>();
+            if (!media.parseAsync(IMedia.Parse.ParseNetwork, (int) LIST_TIMEOUT_MS)) return new ArrayList<>();
             boolean finished = done.await(LIST_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             if (!finished && out.isEmpty()) return new ArrayList<>();
             List<MediaItem> result = new ArrayList<>();
@@ -279,7 +363,7 @@ final class DlnaClient {
             }
             return result;
         } catch (Throwable e) {
-            Log.w(TAG, "dlna list failed", e);
+            NexLog.survived(TAG, "dlna list failed", e);
             return new ArrayList<>();
         } finally {
             try { if (subs != null) subs.setEventListener(null, null); } catch (Throwable ignored) {}
@@ -294,21 +378,21 @@ final class DlnaClient {
             Uri u = m.getUri();
             if (u == null) return null;
             String uri = u.toString();
-            // Sub-entries get the same private-IP validation as roots:
-            // a malicious LAN server must not list public http/smb/file
-            // or .apk entries into playback/install flows.
-            if (!listable(uri)) return null;
-            if ("apk".equals(ext(path(uri)))) return null;
             boolean dir = m.getType() == IMedia.Type.Directory;
             String title = m.getMeta(IMedia.Meta.Title);
             if (empty(title)) {
                 String seg = u.getLastPathSegment();
                 title = Uri.decode(seg == null ? uri : seg);
             }
+            // Sub-entries get the same confinement as roots
+            // (entryAllowed): a malicious LAN server must not
+            // list public http/smb/file, playlist or .apk
+            // entries into playback/install flows.
+            if (!entryAllowed(title, uri)) return null;
             String kind = kindOf(dir, title, uri,
                     m.getMeta(IMedia.Meta.Artist), m.getMeta(IMedia.Meta.Album));
             if ("other".equals(kind)) return null;
-            return new MediaItem(title.trim(), uri, dir, false, 0, kind);
+            return new MediaItem(NetworkGuard.capDisplay(title.trim(), 512), uri, dir, false, 0, kind);
         } catch (Throwable t) {
             return null;
         }
@@ -323,7 +407,7 @@ final class DlnaClient {
             if (servers != null) { servers.setEventListener(null, null); servers.release(); }
             if (discoverer != null) { discoverer.stop(); discoverer.release(); }
         } catch (Throwable t) {
-            Log.w(TAG, "dlna stop failed", t);
+            NexLog.survived(TAG, "dlna stop failed", t);
         }
         servers = null;
         discoverer = null;

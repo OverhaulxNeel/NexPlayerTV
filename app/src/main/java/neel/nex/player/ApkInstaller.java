@@ -8,12 +8,12 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
-import android.util.Log;
 import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
@@ -143,17 +143,39 @@ public class ApkInstaller  extends ApkPromptChunk {
                     .show();
             return;
         }
+        // M19/B-09: stated-size cap before a byte moves.
+        if (!apkSizeAllowed(item.size)) {
+            new AlertDialog.Builder(activity)
+                    .setTitle("Install " + sanitizeForDisplay(item.name, 128) + "?")
+                    .setMessage("This file is " + MediaItem.formatSize(item.size)
+                            + " — larger than the " + MediaItem.formatSize(MAX_APK_BYTES)
+                            + " limit for an APK download, so it will not be downloaded.")
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+            return;
+        }
         final ProgressDialog progress = new ProgressDialog(activity);
         progress.setMessage(activity.getString(R.string.apk_install_downloading)
-                + " " + item.name + "…");
+                + " " + sanitizeForDisplay(item.name, 128) + "…");
         progress.setIndeterminate(true);
-        progress.setCancelable(false);
+        // Cancelable (M19): cancel flags the copy loop and closes
+        // the source stream so a stuck SMB read also stops.
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final InputStream[] streamRef = new InputStream[1];
+        progress.setCancelable(true);
+        progress.setOnCancelListener(d -> {
+            cancelled.set(true);
+            InputStream s = streamRef[0];
+            if (s != null) { try { s.close(); } catch (Exception ignored) {} }
+        });
         progress.show();
         new Thread(new Runnable() {
             @Override public void run() {
                 String error = null;
                 Uri installUri = null;
                 File staging = null;
+                String identity = null;
                 try {
                     // v2.0: a local file is read straight off the
                     // disk; an SMB file comes through JCIFS as before.
@@ -164,6 +186,7 @@ public class ApkInstaller  extends ApkPromptChunk {
                         SmbFile src = smb.openFile(dlUri, dlUser, dlPass);
                         in = src.getInputStream();
                     }
+                    streamRef[0] = in;
                     try {
                         File dir = stagingDir(activity);
                         if (dir == null) {
@@ -179,6 +202,10 @@ public class ApkInstaller  extends ApkPromptChunk {
                         if (old != null) {
                             for (File o : old) { try { o.delete(); } catch (Exception ignored) {} }
                         }
+                        if (!spaceOk(dir.getUsableSpace(), item.size,
+                                preferPublic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)) {
+                            throw new java.io.IOException("not enough free space");
+                        }
                         String safe = item.name.replaceAll("[^A-Za-z0-9._-]", "_");
                         if (!safe.toLowerCase(java.util.Locale.US).endsWith(".apk")) {
                             safe += ".apk";
@@ -188,7 +215,17 @@ public class ApkInstaller  extends ApkPromptChunk {
                         try {
                             byte[] buf = new byte[DOWNLOAD_BUFFER_SIZE];
                             int n;
-                            while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+                            long got = 0;
+                            while ((n = in.read(buf)) >= 0) {
+                                if (cancelled.get())
+                                    throw new java.io.IOException("download cancelled");
+                                got += n;
+                                if (got > MAX_APK_BYTES)
+                                    throw new java.io.IOException("apk too large");
+                                out.write(buf, 0, n);
+                            }
+                            if (cancelled.get())
+                                throw new java.io.IOException("download cancelled");
                         } finally {
                             out.close();
                         }
@@ -198,45 +235,50 @@ public class ApkInstaller  extends ApkPromptChunk {
                     if (staging.length() <= 0) {
                         throw new java.io.IOException("empty file");
                     }
+                    int flags = Build.VERSION.SDK_INT >= 28
+                            ? PackageManager.GET_SIGNING_CERTIFICATES
+                            : PackageManager.GET_SIGNATURES;
                     PackageInfo info = activity.getPackageManager()
-                            .getPackageArchiveInfo(staging.getAbsolutePath(), 0);
+                            .getPackageArchiveInfo(staging.getAbsolutePath(), flags);
                     if (info == null) {
                         throw new java.io.IOException("not a valid APK");
                     }
-                    // Staging file is a valid APK. v3.4: the installer
-                    // ALWAYS opens the private staging copy (app cache,
-                    // no other app can write it). The public Downloads
-                    // copy (Android 10+) is still made for the user to
-                    // keep, but it is never what gets installed —
-                    // another app with storage access could swap it
-                    // between the save and the install.
-                    boolean published = false;
-                    if (preferPublic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        published = publishToDownloads(activity, staging) != null;
-                    }
+                    // M19/B-09 parsed identity: filename is not
+                    // identity. The confirm after download shows
+                    // the real app/package/version/signer BEFORE
+                    // the public copy is made or the installer
+                    // opens. Staging file is a valid APK; v3.4:
+                    // the installer ALWAYS opens the private
+                    // staging copy (app cache, no other app can
+                    // write it), never the public Downloads copy.
+                    identity = identityText(activity, info, staging);
                     installUri = FileProvider.getUriForFile(activity,
                             PROVIDER_AUTHORITY, staging);
-                    String dest = published ? "private cache + public Downloads copy" : "private cache";
-                    Log.i(TAG, "APK downloaded: " + item.name + " (" + dest + ")");
+                    NexLog.note(TAG, "APK downloaded (private cache)");
                 } catch (Exception e) {
-                    Log.e(TAG, "APK download failed for " + item.name + ": " + errText(e));
+                    NexLog.note(TAG, "APK download failed: " + errText(e));
                     // v1.5: the download failed — record it and show
                     // the diagnostics on the TV, not just a toast.
                     diag("Download: FAILED — " + errText(e));
                     diagStep = "download";
                     diagError = errText(e);
-                    error = classifyError(activity, e);
+                    error = cancelled.get() ? "Download cancelled."
+                            : classifyError(activity, e);
                     if (staging != null) { try { staging.delete(); } catch (Exception ignored) {} }
                     installUri = null;
                 }
                 final String fError = error;
                 final Uri fUri = installUri;
+                final File fStaging = staging;
+                final String fIdentity = identity;
+                final boolean fCancelled = cancelled.get();
                 activity.runOnUiThread(new Runnable() {
                     @Override public void run() {
                         try { progress.dismiss(); } catch (Exception ignored) {}
                         if (activity.isFinishing()) return;
                         if (fError != null) {
                             Toast.makeText(activity, fError, Toast.LENGTH_SHORT).show();
+                            if (fCancelled) return; // no diag dialog for a user cancel
                             // v1.5: on-screen diagnostics — the TV
                             // tells Neel what failed, no logcat needed.
                             // (SMB only — a local file has no JCIFS
@@ -247,7 +289,56 @@ public class ApkInstaller  extends ApkPromptChunk {
                             }
                             return;
                         }
-                        launchInstaller(activity, fUri);
+                        // Parsed-identity confirm (M19/B-09): the
+                        // user sees what this APK actually is
+                        // before anything is published/installed.
+                        final boolean[] installChosen = {false};
+                        AlertDialog identityDialog =
+                                new AlertDialog.Builder(activity)
+                                .setTitle("Install this APK?")
+                                .setOnDismissListener(d -> {
+                                    if (!installChosen[0]
+                                            && fStaging != null) {
+                                        try { fStaging.delete(); }
+                                        catch (Exception ignored) {}
+                                    }
+                                })
+                                .setMessage("File: "
+                                        + sanitizeForDisplay(item.name, 128)
+                                        + "\n" + fIdentity
+                                        + "\n\nThis opens the Android installer. "
+                                        + "NexPlayer will not install anything by itself.")
+                                .setNegativeButton(android.R.string.cancel, (d, w) -> {
+                                    if (fStaging != null) {
+                                        try { fStaging.delete(); } catch (Exception ignored) {}
+                                    }
+                                })
+                                .setPositiveButton(R.string.apk_install_install, (d, w) -> {
+                                    installChosen[0] = true;
+                                    // Public Downloads copy only now
+                                    // (kept for the user; installer
+                                    // still opens private staging).
+                                    if (preferPublic
+                                            && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                                            && fStaging != null) {
+                                        new Thread(() -> {
+                                            publishToDownloads(activity, fStaging);
+                                            activity.runOnUiThread(
+                                                    () -> launchInstaller(activity, fUri));
+                                        }, "nex-apk-publish").start();
+                                    } else {
+                                        launchInstaller(activity, fUri);
+                                    }
+                                })
+                                .create();
+                        identityDialog.show();
+                        // D-pad safe default: Cancel focused, not Install.
+                        if (identityDialog.getButton(
+                                android.content.DialogInterface.BUTTON_NEGATIVE) != null) {
+                            identityDialog.getButton(
+                                    android.content.DialogInterface.BUTTON_NEGATIVE)
+                                    .requestFocus();
+                        }
                     }
                 });
             }
@@ -288,20 +379,61 @@ public class ApkInstaller  extends ApkPromptChunk {
             if (uri == null) return null;
             OutputStream out = resolver.openOutputStream(uri);
             if (out == null) return null;
-            FileInputStream in = new FileInputStream(apkFile);
-            try {
+            // try-with-resources: out closes even when opening
+            // the input fails, and both close even if one
+            // close() throws.
+            try (OutputStream o = out;
+                 FileInputStream in = new FileInputStream(apkFile)) {
                 byte[] buf = new byte[DOWNLOAD_BUFFER_SIZE];
                 int n;
-                while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
-            } finally {
-                in.close();
-                out.close();
+                while ((n = in.read(buf)) >= 0) o.write(buf, 0, n);
             }
             return uri;
         } catch (Exception e) {
-            Log.w(TAG, "publish to Downloads failed: "
-                    + e.getClass().getSimpleName() + ": " + e.getMessage());
+            NexLog.survived(TAG, "publish to Downloads failed", e);
             return null;
+        }
+    }
+
+    /** Parsed identity for the confirm dialog: app label, package,
+     *  version, and signer status vs the installed app of the same
+     *  package. Never throws — worst case it says less. */
+    @SuppressWarnings("deprecation")
+    protected static String identityText(Activity activity, PackageInfo info,
+                                         File staging) {
+        try {
+            PackageManager pm = activity.getPackageManager();
+            String label = info.packageName;
+            if (info.applicationInfo != null) {
+                info.applicationInfo.sourceDir = staging.getAbsolutePath();
+                info.applicationInfo.publicSourceDir = staging.getAbsolutePath();
+                CharSequence l = info.applicationInfo.loadLabel(pm);
+                if (l != null && l.length() > 0) label = l.toString();
+            }
+            long vc = Build.VERSION.SDK_INT >= 28
+                    ? info.getLongVersionCode() : info.versionCode;
+            boolean samePkg = activity.getPackageName().equals(info.packageName);
+            boolean installed = false, sameSigner = false;
+            try {
+                int flags = Build.VERSION.SDK_INT >= 28
+                        ? PackageManager.GET_SIGNING_CERTIFICATES
+                        : PackageManager.GET_SIGNATURES;
+                PackageInfo cur = pm.getPackageInfo(info.packageName, flags);
+                installed = true;
+                java.util.Set<String> a = certHashes(info);
+                java.util.Set<String> b = certHashes(cur);
+                sameSigner = !a.isEmpty() && a.equals(b);
+            } catch (PackageManager.NameNotFoundException notInstalled) {
+                // New app: signerNote covers it.
+            }
+            return "App: " + sanitizeForDisplay(label, 64)
+                    + "\nPackage: " + info.packageName
+                    + "\nVersion: " + (info.versionName == null ? "?"
+                            : sanitizeForDisplay(info.versionName, 32))
+                    + " (" + vc + ")"
+                    + "\nSigner: " + signerNote(samePkg, installed, sameSigner);
+        } catch (Exception e) {
+            return "Package: " + info.packageName;
         }
     }
 
@@ -313,6 +445,17 @@ public class ApkInstaller  extends ApkPromptChunk {
         String cls = e.getClass().getSimpleName();
         if ("not a valid APK".equals(e.getMessage())) {
             return activity.getString(R.string.apk_install_not_valid);
+        }
+        if ("download cancelled".equals(e.getMessage())) {
+            return "Download cancelled.";
+        }
+        if ("apk too large".equals(e.getMessage())) {
+            return "That file is larger than the "
+                    + MediaItem.formatSize(MAX_APK_BYTES)
+                    + " APK limit, so the download was stopped.";
+        }
+        if ("not enough free space".equals(e.getMessage())) {
+            return "Not enough free space on this device to download that APK.";
         }
         if ("SmbAuthException".equals(cls)
                 || low.contains("logon failure") || low.contains("logon_failure")
@@ -349,8 +492,7 @@ public class ApkInstaller  extends ApkPromptChunk {
             Toast.makeText(activity, R.string.apk_install_no_installer,
                     Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
-            Log.e(TAG, "launch installer failed: "
-                    + e.getClass().getSimpleName() + ": " + e.getMessage());
+            NexLog.survived(TAG, "launch installer failed", e);
             Toast.makeText(activity, R.string.apk_install_download_failed,
                     Toast.LENGTH_SHORT).show();
         }

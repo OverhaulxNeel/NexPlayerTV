@@ -77,8 +77,74 @@ final class FileOps {
         if (isSmb && (name.endsWith(".") || name.endsWith(" "))) {
             return "A name on a network share can’t end with a dot or a space.";
         }
-        if (name.length() > 200) return "That name is too long.";
+        // Filesystems cap a name at 255 BYTES (UTF-8), not
+        // characters — a 200-char CJK name is 600 bytes and would
+        // fail opaquely at the server.
+        if (name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 255)
+            return "That name is too long.";
+        if (isSmb && isReservedName(name))
+            return "That name isn\u2019t allowed on a network share.";
         return null;
+    }
+
+    /** SMB/Windows reserved device names: creating "CON" or
+     *  "aux.txt" on a share fails (or aliases a device on some
+     *  servers). Pure; unit-tested. */
+    static boolean isReservedName(String name) {
+        if (name == null) return false;
+        String stem = name.trim();
+        int dot = stem.indexOf('.');
+        if (dot >= 0) stem = stem.substring(0, dot);
+        stem = stem.toUpperCase(java.util.Locale.US);
+        switch (stem) {
+            case "CON": case "PRN": case "AUX": case "NUL":
+                return true;
+            default:
+                return stem.matches("COM[1-9]|LPT[1-9]");
+        }
+    }
+
+    /** True when a URI carries a "." or ".." path segment, raw or
+     *  percent-encoded, or an encoded separator (%2f/%5c) inside a
+     *  segment. Delete/copy containment refuses these outright
+     *  (D1): normalizeForCompare RESOLVES dot segments, so a
+     *  crafted "smb://h/share/%2e%2e/other" would normalize outside
+     *  the share while a raw prefix check saw it as inside. Local
+     *  paths only get the raw-segment check: "%2e%2e" is a legal
+     *  local filename and must stay deletable. */
+    static boolean hasDotSegment(String uri) {
+        if (uri == null) return false;
+        boolean smb = uri.startsWith("smb://");
+        String u = smb ? SmbClient.stripCredentials(uri) : uri;
+        for (String seg : u.split("/", -1)) {
+            if (seg.equals(".") || seg.equals("..")) return true;
+            if (!smb) continue;
+            String low = seg.toLowerCase(java.util.Locale.US);
+            if (low.contains("%2f") || low.contains("%5c")) return true;
+            String dec = low.replace("%2e", ".");
+            if (dec.equals(".") || dec.equals("..")) return true;
+        }
+        return false;
+    }
+
+    /** Symlink test that also sees DANGLING links (File.exists()
+     *  follows them). Mirrors SecUtil.isSymlink; kept here so the
+     *  file-ops group needs no credential-file edit. */
+    static boolean isSymlink(File f) {
+        if (f == null) return false;
+        try {
+            return android.system.OsConstants.S_ISLNK(
+                    android.system.Os.lstat(f.getPath()).st_mode);
+        } catch (Exception e) {
+            try {
+                File parent = f.getParentFile();
+                if (parent == null) return false;
+                return !new File(parent.getCanonicalFile(), f.getName())
+                        .getPath().equals(f.getCanonicalPath());
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
     }
 
     /** The item's own name split into the editable part and the fixed
@@ -211,6 +277,9 @@ final class FileOps {
      *  (normalized: decoded, dot-segments resolved, SMB case-fold).
      *  "smb://h/share2/x" is NOT inside "smb://h/share". */
     static boolean isStrictlyInside(String destUri, String folderUri) {
+        // D1: dot segments (raw or encoded) are refused, never
+        // resolved into a different folder than the one shown.
+        if (hasDotSegment(destUri) || hasDotSegment(folderUri)) return false;
         String d = normalizeForCompare(destUri);
         String f = normalizeForCompare(folderUri);
         return !f.isEmpty() && d.startsWith(f + "/");
@@ -336,6 +405,34 @@ final class FileOps {
                 }
                 return Outcome.ok();
             }
+            // No-overwrite race: renameTo() on POSIX silently
+            // REPLACES a destination created after the exists()
+            // check above. For a plain file on API 26+, claim the
+            // destination name atomically with a hard link first
+            // (fails if the name was taken), then drop the old
+            // name. Filesystems without hard links (FAT USB) and
+            // folders fall back to renameTo after a last-moment
+            // recheck that also sees dangling symlinks.
+            if (!item.isDirectory && !isSymlink(src)
+                    && android.os.Build.VERSION.SDK_INT >= 26) {
+                try {
+                    java.nio.file.Files.createLink(dst.toPath(), src.toPath());
+                    if (!src.delete()) {
+                        dst.delete(); // roll back the new name
+                        return Outcome.failed(
+                                a.getString(R.string.rename_not_allowed_local));
+                    }
+                    return Outcome.ok();
+                } catch (java.nio.file.FileAlreadyExistsException e) {
+                    return Outcome.failed(
+                            a.getString(R.string.rename_exists, newName));
+                } catch (Exception ignored) {
+                    // No hard-link support here; fall through.
+                }
+            }
+            if (isSymlink(dst) || dst.exists()) {
+                return Outcome.failed(a.getString(R.string.rename_exists, newName));
+            }
             if (!src.renameTo(dst)) {
                 return Outcome.failed(a.getString(R.string.rename_not_allowed_local));
             }
@@ -444,6 +541,7 @@ final class FileOps {
         etPass.setHint(R.string.signin_password);
         etPass.setSingleLine(true);
         etPass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        etPass.setSaveEnabled(false);
         layout.addView(etUser);
         layout.addView(etPass);
         final boolean[] answered = {false};
@@ -459,7 +557,10 @@ final class FileOps {
                     // pre-verification save — a listing proves and
                     // saves a login, this dialog only resumes the op.
                     DataWipe.clearForgotten(host);
-                    if (!u.isEmpty()) SecUtil.recordHomeIdentity(a);
+                    // Typed sign-in: arm record-on-proof (the
+                    // next proven listing records; expiry keeps
+                    // a stale arm from trusting a later network).
+                    if (!u.isEmpty()) SecUtil.armIdentityRecordExplicit(host);
                     l.onSignIn(u, p);
                 })
                 .setNeutralButton(R.string.signin_guest, (d, w) -> {
@@ -471,7 +572,10 @@ final class FileOps {
                     answered[0] = true;
                     l.onCancelled();
                 })
-                .setOnDismissListener(d -> { if (!answered[0]) l.onCancelled(); })
+                .setOnDismissListener(d -> {
+                    etPass.setText("");
+                    if (!answered[0]) l.onCancelled();
+                })
                 .create();
         dlg.show();
     }

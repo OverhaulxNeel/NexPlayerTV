@@ -94,9 +94,13 @@ abstract class BrowserPickChunk extends BrowserActionsChunk {
             // guest-first flow as the normal browser).
             sharesHost = SmbClient.hostOf(item.uri);
             String[] saved = new Prefs(this).credsFor(sharesHost);
+            // M12: known-different network = no silent saved
+            // login on tap; guest-first, then sign-in prompt.
+            if (saved != null && SecUtil.identityKnownDifferent(
+                    this, sharesHost)) saved = null;
             boolean haveSaved = saved != null;
             if (haveSaved) {
-                SecUtil.recordHomeIdentity(this);
+                SecUtil.armIdentityRecord(sharesHost);
                 smbUser = saved[0]; smbPass = saved[1]; guestFirstAttempt = false;
             }
             if (!haveSaved) {

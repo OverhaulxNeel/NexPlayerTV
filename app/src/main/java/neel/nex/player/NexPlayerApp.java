@@ -12,10 +12,27 @@ public class NexPlayerApp extends Application {
         // play URIs — never keep it once verbose logging is off.
         // Stale legacy shared-log copies never survive a restart
         // by more than an hour either.
+        // H4: session-only logins died with the last process;
+        // purge any libVLC keystore copy playback re-stored.
+        try {
+            java.util.Set<String> sessionHosts =
+                    new Prefs(this).sessionOnlyHosts();
+            if (!sessionHosts.isEmpty()) {
+                final java.util.Set<String> hosts = sessionHosts;
+                new Thread(() -> VlcSmb.forgetStoredCredential(
+                        NexPlayerApp.this, hosts, false),
+                        "nex-session-purge").start();
+            }
+        } catch (Exception ignored) {}
         try {
             if (!new Prefs(this).verboseLogs()) {
                 Prefs.deleteVlcLog(this);
             } else {
+                // D3/M9 cap: the log never grows past the cap
+                // across restarts, and exists for Save even
+                // before any playback this session.
+                DebugLog.rotateAll(this);
+                DebugLog.ensureSeed(this);
                 java.io.File[] copies =
                         new java.io.File(getCacheDir(), "shared-log").listFiles();
                 long cutoff = System.currentTimeMillis() - 60L * 60L * 1000L;

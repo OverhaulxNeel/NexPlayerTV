@@ -70,9 +70,11 @@ final class UpdateDialog {
         long apkSize = prefs.updateApkSize();
         if (!apkName.isEmpty() && apkSize > 0) {
             sb.append("\n").append(activity.getString(R.string.about_update_size,
-                    apkName, UpdateChecker.formatSize(apkSize)));
+                    ApkInstaller.sanitizeForDisplay(apkName, 128),
+                    UpdateChecker.formatSize(apkSize)));
         } else if (!apkName.isEmpty()) {
-            sb.append("\n").append(apkName);
+            sb.append("\n").append(
+                    ApkInstaller.sanitizeForDisplay(apkName, 128));
         }
         if (prefs.updateApkUrl().isEmpty()) {
             sb.append("\n\n").append(activity.getString(R.string.about_update_no_apk));
@@ -181,7 +183,7 @@ final class UpdateDialog {
 
     private void openReleasePage() {
         String url = prefs.updateReleaseUrl();
-        if (!url.startsWith("https://github.com/")) {
+        if (!UpdateChecker.trustedReleaseUrl(url)) {
             url = UpdateChecker.RELEASES_PAGE;
         }
         try {
@@ -199,6 +201,10 @@ final class UpdateDialog {
                 Environment.DIRECTORY_DOWNLOADS),
                 UpdateChecker.safeFileName(name));
         long size = prefs.updateApkSize();
+        // DownloadManager creates a regular file; a symlink or an
+        // over-cap file in its place is never installable.
+        if (FileOps.isSymlink(f)) return null;
+        if (f.length() > ApkInstaller.MAX_APK_BYTES) return null;
         return f.isFile() && (size <= 0 || f.length() == size) ? f : null;
     }
 
@@ -208,12 +214,29 @@ final class UpdateDialog {
     private File verifiedFile() {
         File f = downloadedFile();
         if (f == null) return null;
-        return SecUtil.verifyUpdateApk(activity, f) == null ? f : null;
+        return refusalReason() == null ? f : null;
     }
 
     private String refusalReason() {
         File f = downloadedFile();
-        return f == null ? null : SecUtil.verifyUpdateApk(activity, f);
+        if (f == null) return null;
+        String refusal = SecUtil.verifyUpdateApk(activity, f);
+        if (refusal != null) return refusal;
+        // B-04: strictly newer versionCode only (SecUtil checks
+        // package+signer; monotonicity is checked here so the
+        // credential file stays untouched).
+        try {
+            android.content.pm.PackageInfo archive = activity
+                    .getPackageManager().getPackageArchiveInfo(
+                            f.getAbsolutePath(), 0);
+            if (archive == null) return "That APK could not be verified.";
+            long archiveCode = Build.VERSION.SDK_INT >= 28
+                    ? archive.getLongVersionCode() : archive.versionCode;
+            return UpdateChecker.versionRefusal(
+                    archiveCode, BuildConfig.VERSION_CODE);
+        } catch (Exception e) {
+            return "That APK could not be verified.";
+        }
     }
 
     /** Reflect download state: ready to install, downloading with
@@ -276,6 +299,22 @@ final class UpdateDialog {
         String url = prefs.updateApkUrl();
         String name = prefs.updateApkName();
         if (url.isEmpty() || name.isEmpty()) return;
+        // B-10 re-pin stored state: prefs could be old/tampered.
+        if (!UpdateChecker.trustedApkUrl(url)
+                || !ApkInstaller.apkSizeAllowed(prefs.updateApkSize())) {
+            status.setVisibility(View.VISIBLE);
+            status.setText(R.string.about_update_download_failed);
+            return;
+        }
+        File downloads = Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS);
+        if (downloads != null && !ApkInstaller.spaceOk(
+                downloads.getUsableSpace(), prefs.updateApkSize(), false)) {
+            status.setVisibility(View.VISIBLE);
+            status.setText("Not enough free space on this device "
+                    + "to download the update.");
+            return;
+        }
         String fileName = UpdateChecker.safeFileName(name);
         try {
             DownloadManager dm = (DownloadManager)
@@ -345,6 +384,22 @@ final class UpdateDialog {
                     DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
             long total = c.getLong(c.getColumnIndexOrThrow(
                     DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+            // M19 cap while downloading: stated size was checked,
+            // but the server can send more than it stated.
+            if (done > ApkInstaller.MAX_APK_BYTES
+                    || total > ApkInstaller.MAX_APK_BYTES) {
+                stopPolling();
+                try { dm.remove(id); } catch (Exception ignored) {}
+                prefs.setUpdateDownloadId(-1);
+                progress.setVisibility(View.GONE);
+                status.setVisibility(View.VISIBLE);
+                status.setText("That update is larger than the "
+                        + UpdateChecker.formatSize(ApkInstaller.MAX_APK_BYTES)
+                        + " limit, so the download was stopped.");
+                positive.setText(R.string.about_update_download);
+                positive.setEnabled(true);
+                return false;
+            }
             if (st == DownloadManager.STATUS_SUCCESSFUL) {
                 refreshState(); // verifies before Install is offered
                 return false;

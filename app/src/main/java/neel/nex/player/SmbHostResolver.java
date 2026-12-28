@@ -17,7 +17,31 @@ final class SmbHostResolver {
     static volatile Lookup lookup;
 
     private static final ConcurrentHashMap<String, String> CACHE = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, Boolean> MISSES = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Long> CACHE_AT = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Long> MISSES = new ConcurrentHashMap<>();
+    /** A name->IP answer is only trusted briefly: DHCP can hand
+     *  the address to a different device, and a stale answer
+     *  would send the login there. Misses expire sooner so a
+     *  server that comes up is found without an app restart. */
+    static final long CACHE_TTL_MS = 5 * 60_000L;
+    static final long MISS_TTL_MS = 60_000L;
+
+    /** Pure TTL check. Tested. */
+    static boolean isFresh(long atMs, long nowMs, long ttlMs) {
+        return atMs > 0 && nowMs >= atMs && nowMs - atMs < ttlMs;
+    }
+
+    private static String freshIp(String key) {
+        String ip = CACHE.get(key);
+        if (ip == null) return null;
+        Long at = CACHE_AT.get(key);
+        if (at == null || !isFresh(at, System.currentTimeMillis(), CACHE_TTL_MS)) {
+            CACHE.remove(key);
+            CACHE_AT.remove(key);
+            return null;
+        }
+        return ip;
+    }
 
     // Hoisted: checked on every browse/parse host swap.
     private static final java.util.regex.Pattern IPV4 =
@@ -28,14 +52,44 @@ final class SmbHostResolver {
     static void remember(String name, String ip) {
         if (name == null || ip == null || !isPrivateV4(ip)) return;
         // Bounded like the other session caches.
-        if (CACHE.size() > 512) CACHE.clear();
-        CACHE.put(name.toLowerCase(Locale.ROOT), ip);
-        MISSES.remove(name.toLowerCase(Locale.ROOT));
+        if (CACHE.size() > 512) { CACHE.clear(); CACHE_AT.clear(); }
+        String key = name.toLowerCase(Locale.ROOT);
+        CACHE.put(key, ip);
+        CACHE_AT.put(key, System.currentTimeMillis());
+        MISSES.remove(key);
     }
 
     static void clear() {
         CACHE.clear();
+        CACHE_AT.clear();
         MISSES.clear();
+    }
+
+    /** Forget a server: drop every cached answer/miss naming it
+     *  (by name key or by resolved address), so a forgotten
+     *  server's name cannot keep resolving from cache. */
+    static void purge(java.util.Set<String> normalizedHosts) {
+        if (normalizedHosts == null || normalizedHosts.isEmpty()) return;
+        for (java.util.Map.Entry<String, String> e : CACHE.entrySet()) {
+            if (normalizedHosts.contains(DataWipe.normalizeHost(e.getKey()))
+                    || normalizedHosts.contains(DataWipe.normalizeHost(e.getValue()))) {
+                CACHE.remove(e.getKey());
+                CACHE_AT.remove(e.getKey());
+            }
+        }
+        for (String key : MISSES.keySet()) {
+            if (normalizedHosts.contains(DataWipe.normalizeHost(key))) {
+                MISSES.remove(key);
+            }
+        }
+    }
+
+    /** Fresh cached IP for a name, or null. Alias evidence for
+     *  the browse sub-item validator: name and IP are the same
+     *  server only when a lookup proved it recently. */
+    static String cachedIp(String name) {
+        if (name == null || name.isEmpty()) return null;
+        return freshIp(name.toLowerCase(Locale.ROOT));
     }
 
     /** host or host:port or [v6]: an address, not a name. */
@@ -49,14 +103,11 @@ final class SmbHostResolver {
     }
 
     static boolean isPrivateV4(String ip) {
-        if (ip == null || !IPV4.matcher(ip).matches()) return false;
-        String[] p = ip.split("\\.");
-        int a = Integer.parseInt(p[0]), b = Integer.parseInt(p[1]);
-        // Octets above 255 are not an address (192.168.999.1
-        // used to pass and get cached as a server IP).
-        if (!validV4(ip)) return false;
-        return a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168)
-                || (a == 169 && b == 254);
+        // One shared check with the DLNA gate (DlnaClient):
+        // octets above 255 are not an address, and a
+        // leading-zero octet is refused rather than
+        // decimal-parsed (octal-reading resolver risk).
+        return DlnaClient.isPrivateV4(ip);
     }
 
     /** Dotted-quad shape with every octet <= 255. */
@@ -89,7 +140,7 @@ final class SmbHostResolver {
         if (s == null) return uri;
         String host = uri.substring(s[0], s[1]);
         if (isIpLiteral(host)) return uri;
-        String ip = CACHE.get(host.toLowerCase(Locale.ROOT));
+        String ip = freshIp(host.toLowerCase(Locale.ROOT));
         return ip == null ? uri : uri.substring(0, s[0]) + ip + uri.substring(s[1]);
     }
 
@@ -102,13 +153,16 @@ final class SmbHostResolver {
         String host = uri.substring(s[0], s[1]);
         String key = host.toLowerCase(Locale.ROOT);
         Lookup l = lookup;
-        if (!isIpLiteral(host) && !CACHE.containsKey(key) && !MISSES.containsKey(key) && l != null) {
+        Long missAt = MISSES.get(key);
+        boolean missFresh = missAt != null
+                && isFresh(missAt, System.currentTimeMillis(), MISS_TTL_MS);
+        if (!isIpLiteral(host) && freshIp(key) == null && !missFresh && l != null) {
             String ip = null;
             try { ip = l.ipv4For(host); } catch (Throwable ignored) { /* stays a name */ }
             if (ip != null && isPrivateV4(ip)) remember(host, ip);
             else {
                 if (MISSES.size() > 512) MISSES.clear();
-                MISSES.put(key, Boolean.TRUE);
+                MISSES.put(key, System.currentTimeMillis());
             }
         }
         return toVlc(uri);
@@ -122,7 +176,7 @@ final class SmbHostResolver {
         if (s == null) return false;
         String host = uri.substring(s[0], s[1]);
         return !isIpLiteral(host)
-                && !CACHE.containsKey(host.toLowerCase(Locale.ROOT));
+                && freshIp(host.toLowerCase(Locale.ROOT)) == null;
     }
 
     /** Address safe to hand libVLC for playback, or null to refuse
@@ -143,7 +197,7 @@ final class SmbHostResolver {
         if (isIpLiteral(host)) {
             return IPV4.matcher(host).matches() && !validV4(host) ? null : uri;
         }
-        String ip = CACHE.get(host.toLowerCase(Locale.ROOT));
+        String ip = freshIp(host.toLowerCase(Locale.ROOT));
         return ip == null ? null
                 : uri.substring(0, s[0]) + ip + uri.substring(s[1]);
     }
@@ -155,6 +209,8 @@ final class SmbHostResolver {
         if (a == null || r == null) return returned;
         String name = asked.substring(a[0], a[1]);
         if (isIpLiteral(name)) return returned;
+        // Label restore only (not a trust decision): even an
+        // answer that just expired still names this browse.
         String ip = CACHE.get(name.toLowerCase(Locale.ROOT));
         String got = returned.substring(r[0], r[1]);
         if (ip == null || !ip.equals(got)) return returned;

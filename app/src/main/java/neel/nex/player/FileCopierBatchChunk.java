@@ -48,8 +48,51 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
                                      final java.util.concurrent.atomic.AtomicBoolean cancelled,
                                      final CopySheet progress, final boolean isMove,
                                      final BatchListener listener) {
+        // finally-end: an exception anywhere in prep/copy must
+        // not leak the wake/Wi-Fi locks (the UI completion also
+        // ends, exactly once via transferEnded).
         TvTransferState.begin(activity.getApplicationContext());
+        final java.util.concurrent.atomic.AtomicBoolean transferEnded =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        try {
+            runBatchCopyInner(activity, items, srcFolderUri, srcCreds,
+                    destFolderUri, destIsSmb, destCreds, destTitle, smb,
+                    policy, cancelled, progress, isMove, listener,
+                    transferEnded);
+        } catch (Throwable t) {
+            NexLog.survived("batch copy", t);
+            FileCopier.runOnUi(activity, new Runnable() {
+                @Override public void run() {
+                    try { progress.dismiss(); } catch (Exception ignored) {}
+                    if (!activity.isFinishing() && !activity.isDestroyed()) {
+                        listener.onFinished(0,
+                                java.util.Collections.singletonList(
+                                        "Copy failed: "
+                                                + t.getClass().getSimpleName()),
+                                new java.util.ArrayList<String>(),
+                                new java.util.ArrayList<DestinationMapping>());
+                    }
+                }
+            });
+        } finally {
+            TvTransferState.endOnce(activity.getApplicationContext(),
+                    transferEnded);
+        }
+    }
+
+    private static void runBatchCopyInner(final Activity activity,
+                                     final java.util.List<MediaItem> items,
+                                     final String srcFolderUri, final Creds srcCreds,
+                                     final String destFolderUri, final boolean destIsSmb,
+                                     final Creds destCreds, final String destTitle,
+                                     final SmbClient smb, final CopyPolicy policy,
+                                     final java.util.concurrent.atomic.AtomicBoolean cancelled,
+                                     final CopySheet progress, final boolean isMove,
+                                     final BatchListener listener,
+                                     final java.util.concurrent.atomic.AtomicBoolean transferEnded) {
         final java.util.List<Prepared> prepared = new java.util.ArrayList<>();
+        // D2: fresh manifests for this batch's items.
+        FileCopier.clearMoveManifests(items);
         long totalBytes = 0;
         for (MediaItem item : items) {
             Prepared p = new Prepared(item);
@@ -76,7 +119,8 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
                     }
                     if (p.tree != null) {
                         p.size = FolderTree.totalBytes(p.tree);
-                        totalBytes += p.size;
+                        totalBytes = FolderTree.saturatingAdd(totalBytes, p.size);
+                        if (isMove) FileCopier.recordMoveManifest(item, p.size, 0, p.tree);
                     }
                 } catch (Exception e) {
                     p.failure = classifyError(e, true);
@@ -86,12 +130,22 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
                     p.failure = "Sign-in rejected — NexPlayer could not copy this file.";
                 } else {
                     try {
+                        long mt = 0;
                         if (item.isSmb) {
-                            p.size = smb.openFile(item.uri, srcCreds.user, srcCreds.pass).length();
+                            SmbFile sf = smb.openFile(item.uri, srcCreds.user, srcCreds.pass);
+                            p.size = sf.length();
+                            try { mt = sf.getLastModified(); } catch (Exception ignored) {}
                         } else {
-                            p.size = new File(item.uri).length();
+                            File lf = new File(item.uri);
+                            p.size = lf.length();
+                            mt = lf.lastModified();
                         }
-                        totalBytes += p.size;
+                        if (p.size < 0) {
+                            p.failure = "The server reported an invalid size for this file.";
+                        } else {
+                            totalBytes = FolderTree.saturatingAdd(totalBytes, p.size);
+                            if (isMove) FileCopier.recordMoveManifest(item, p.size, mt, null);
+                        }
                     } catch (Exception e) {
                         p.failure = classifyError(e, true);
                     }
@@ -156,7 +210,7 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
                 int r = copyFileBatch(activity, p.item, p.item.uri, srcCreds, destFolderUri,
                         destFolderUri, destIsSmb,
                         destCreds, smb, policy, cancelled, progress, fTotal, copiedBytes,
-                        created, failures, skipped, destinations, p.size);
+                        created, null, failures, skipped, destinations, p.size);
                 if (r == FILE_OK) copiedItems++;
             }
         }
@@ -167,7 +221,8 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
         FileCopier.runOnUi(activity, new Runnable() {
             @Override public void run() {
                 try { progress.dismiss(); } catch (Exception ignored) {}
-                TvTransferState.end(activity.getApplicationContext());
+                TvTransferState.endOnce(activity.getApplicationContext(),
+                        transferEnded);
                 if (activity.isFinishing() || activity.isDestroyed()) {
                     // R10: the screen is gone but the transfer is
                     // not abandoned. A finished move still deletes
@@ -181,6 +236,7 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
                                 fCopied, failures, skipped, destinations, destTitle);
                     } else {
                         TvTransferState.unregisterInFlight(srcUris);
+                        FileCopier.clearMoveManifests(items);
                         if (isMove) {
                             TvTransferState.notifyResult(activity.getApplicationContext(),
                                     activity.getString(R.string.move_kept_title),
@@ -192,7 +248,10 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
                 // A move handed to the listener stays registered
                 // until its delete + migration step finishes there;
                 // every other outcome ends here.
-                if (!isMove || wasCancelled) TvTransferState.unregisterInFlight(srcUris);
+                if (!isMove || wasCancelled) {
+                    TvTransferState.unregisterInFlight(srcUris);
+                    FileCopier.clearMoveManifests(items);
+                }
                 if (wasCancelled) listener.onCancelled();
                 else listener.onFinished(fCopied, failures, skipped, destinations);
             }
@@ -218,6 +277,7 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
                                      final CopySheet progress, final long totalBytes,
                                      final long[] copiedBytes,
                                      final java.util.List<String> created,
+                                     final java.util.Map<String, long[]> createdIds,
                                      final java.util.List<String> failures,
                                      final java.util.List<String> skipped,
                                      final java.util.List<DestinationMapping> destinations,
@@ -262,6 +322,7 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
         }
         String finalDestUri = destFileUri;
         String actualRel = src.name;
+        boolean overwriteAllowed = false;
         if (exists) {
             int how = policy.fileConflict;
             String keepBoth = null;
@@ -294,6 +355,7 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
             // OVERWRITE: finalDestUri stays the existing file, and
             // actualRel stays the asked-for name — which IS the
             // actual destination in that case.
+            overwriteAllowed = how == CopyPolicy.OVERWRITE;
         }
         // M4 last line of defence — SMB and local destinations
         // must resolve strictly inside the chosen folder, and a
@@ -307,24 +369,39 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
         // renaming/deleting the partial from another screen must
         // not corrupt the transfer or the move completion.
         String destKeyUri = FileOps.childRelUri(destKeyFolderUri, actualRel, destIsSmb, false);
-        TvTransferState.registerInFlight(destKeyUri);
+        // D4 same-destination race: another transfer already
+        // writing this destination wins; this file fails honestly
+        // instead of interleaving temp-renames onto it.
+        if (!TvTransferState.tryRegisterInFlight(destKeyUri,
+                policy.batchSrcUris)) {
+            failures.add(src.name + " — that destination is already "
+                    + "being written by another transfer.");
+            return FILE_FAILED;
+        }
         String failure;
         try {
             failure = FileCopier.streamCopy(activity, src, srcCreds, finalDestUri, destIsSmb,
-                    destCreds, smb, cancelled, progress, totalBytes, copiedBytes, size);
+                    destCreds, smb, cancelled, progress, totalBytes, copiedBytes, size,
+                    overwriteAllowed);
         } finally {
             TvTransferState.unregisterInFlight(destKeyUri);
         }
+        // D2: on cancel/failure the temp is already gone and the
+        // destination was never touched — do NOT delete finalDestUri
+        // here; with overwrite it is the user's pre-existing file.
         if (FileCopier.isCancelled(cancelled)) {
-            deletePartial(activity, smb, finalDestUri, destIsSmb, destCreds);
             return FILE_FAILED;
         }
         if (failure != null) {
             failures.add(src.name + " — " + failure);
-            deletePartial(activity, smb, finalDestUri, destIsSmb, destCreds);
             return FILE_FAILED;
         }
         created.add(finalDestUri);
+        if (createdIds != null) {
+            long[] id = FileCopier.createdIdentity(
+                    finalDestUri, destIsSmb, destCreds, smb);
+            if (id != null) createdIds.put(finalDestUri, id);
+        }
         // Report where it ACTUALLY landed, in key form — a move
         // migrates remembered state to this, not to destFileUri.
         destinations.add(new DestinationMapping(sourceKeyUri, destKeyUri, false, false));
@@ -412,11 +489,16 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
         String destKeyTop = FileOps.childUri(destFolderUri, actualTopName, destIsSmb, true);
         // Everything this folder creates — removed on cancel.
         final java.util.List<String> created = new java.util.ArrayList<>();
+        final java.util.Map<String, long[]> createdIds =
+                new java.util.HashMap<>();
         if (!merging) {
             try {
                 if (destIsSmb) smb.openFile(finalTop, destCreds.user, destCreds.pass).mkdir();
                 else new File(finalTop).mkdir();
                 created.add(finalTop);
+                long[] topId = FileCopier.createdIdentity(
+                        finalTop, destIsSmb, destCreds, smb);
+                if (topId != null) createdIds.put(finalTop, topId);
             } catch (Exception e) {
                 failures.add(src.name + " — " + classifyError(e, false));
                 return BATCH_FAILED;
@@ -454,6 +536,9 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
                         if (destIsSmb) smb.openFile(destDir, destCreds.user, destCreds.pass).mkdir();
                         else new File(destDir).mkdir();
                         created.add(destDir);
+                        long[] dirId = FileCopier.createdIdentity(
+                                destDir, destIsSmb, destCreds, smb);
+                        if (dirId != null) createdIds.put(destDir, dirId);
                     }
                 } catch (Exception e) {
                     failures.add(en.rel + " — " + classifyError(e, false));
@@ -475,7 +560,7 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
             int r = copyFileBatch(activity, entryItem, sourceKey, srcCreds, entryDestFolder,
                     destKeyTop, destIsSmb,
                     destCreds, smb, policy, cancelled, progress, totalBytes, copiedBytes,
-                    created, failures, skipped, folderDestinations, en.size);
+                    created, createdIds, failures, skipped, folderDestinations, en.size);
             if (r == FILE_FAILED) failedFiles++;
             // FILE_SKIPPED (a conflict answered Cancel) is not a
             // failure — it is already in the skipped list.
@@ -483,7 +568,8 @@ abstract class FileCopierBatchChunk extends FileCopierBatchStartChunk {
         if (FileCopier.isCancelled(cancelled)) {
             // Remove the partial destination folder (everything this
             // folder created) — never leave half a copy behind.
-            FileCopier.deleteCreated(activity, smb, created, destIsSmb, destCreds);
+            FileCopier.deleteCreated(activity, smb, created, createdIds,
+                    destIsSmb, destCreds);
             return BATCH_FAILED;
         }
         if (failedFiles > 0) return BATCH_FAILED;

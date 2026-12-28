@@ -54,7 +54,7 @@ abstract class SmbFilesChunk extends SmbSharesChunk {
             return listFilesInner(ctx, smbUri, user, pass);
         } catch (Throwable t) {
             lastError = "Something went wrong while listing this folder — please try again.";
-            lastDiagnostics = "unexpected error: " + String.valueOf(t.getMessage());
+            lastDiagnostics = "unexpected error: " + SecUtil.redactError(t);
             return new ArrayList<MediaItem>();
         }
     }
@@ -67,13 +67,19 @@ abstract class SmbFilesChunk extends SmbSharesChunk {
         lastReachable = false;
         lastNeedsCredentials = false;
         lastProvenAuthFailure = false;
+        lastListTruncated = false;
         StringBuilder diag = new StringBuilder();
         if (isServerRoot(smbUri)) {
             List<String> shares = listShares(ctx, SmbUriChunk.hostOf(smbUri), user, pass);
             // listShares already recorded engine + domain + diagnostics.
             List<MediaItem> out = new ArrayList<>();
             for (String s : shares) {
-                out.add(new MediaItem(s, "smb://" + SmbUriChunk.hostOf(smbUri) + "/" + s + "/", true, true, 0));
+                // M10: share names are server-supplied; encode
+                // the segment so '/', '?', '#' or '..' in a
+                // name stays a name, never navigation.
+                if (!NetworkGuard.validShareName(s)) continue;
+                out.add(new MediaItem(s, "smb://" + SmbUriChunk.hostOf(smbUri)
+                        + "/" + NetworkGuard.encodeSegment(s) + "/", true, true, 0));
             }
             return out;
         }
@@ -151,7 +157,14 @@ abstract class SmbFilesChunk extends SmbSharesChunk {
                 byName.put(m.name.toLowerCase(java.util.Locale.US), m);
             }
             List<MediaItem> out = new ArrayList<>(items);
+            int scanned = 0;
             for (SmbFile f : files) {
+                // Cap: a hostile folder listing must not be
+                // walked without bound for the .apk merge.
+                if (++scanned > VlcSmb.MAX_BROWSE_ENTRIES) {
+                    lastListTruncated = true;
+                    break;
+                }
                 String n;
                 try {
                     if (f.isDirectory()) continue;
@@ -169,6 +182,9 @@ abstract class SmbFilesChunk extends SmbSharesChunk {
                     catch (Exception e) {
                         itemUri = SmbUriChunk.ensureTrailingSlash(SmbUriChunk.stripCredentials(smbUri)) + n;
                     }
+                    // Same redirect guard as the libVLC browse:
+                    // only the asked host may add entries.
+                    if (!VlcSmb.subItemAllowed(smbUri, itemUri)) continue;
                     out.add(new MediaItem(n, itemUri, false, true, len > 0 ? len : 0));
                 } else if (existing.isApk() && existing.size <= 0 && len > 0) {
                     int idx = out.indexOf(existing);
@@ -179,9 +195,7 @@ abstract class SmbFilesChunk extends SmbSharesChunk {
         } catch (Throwable t) {
             // v1.5: was silently swallowed — this is the "folder
             // listing via JCIFS also failed" line in the diagnostics.
-            String m = t.getMessage();
-            lastApkMergeError = t.getClass().getSimpleName()
-                    + (m == null ? "" : ": " + m);
+            lastApkMergeError = SecUtil.redactError(t);
             return items;
         }
     }

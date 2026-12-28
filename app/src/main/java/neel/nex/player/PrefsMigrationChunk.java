@@ -85,11 +85,11 @@ abstract class PrefsMigrationChunk extends PrefsServersChunk {
         if (sealFailed[0]) {
             // Do not scrub the legacy copies — retry next launch
             // rather than lose the login or store it in plaintext.
-            Log.w(TAG, "server migration: encryption failed; legacy kept for retry");
+            NexLog.note(TAG, "server migration: encryption failed; legacy kept for retry");
             return;
         }
         if (byHost.isEmpty() && hadLegacyFile) {
-            Log.w(TAG, "server migration found no logins but the legacy file exists; retrying next launch");
+            NexLog.note(TAG, "server migration found no logins but the legacy file exists; retrying next launch");
             return;
         }
         if (secure.edit().putString(KEY_SERVERS_JSON,
@@ -116,7 +116,7 @@ abstract class PrefsMigrationChunk extends PrefsServersChunk {
                     EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM);
             return old.getStringSet(KEY_SERVERS, null);
         } catch (Exception e) {
-            Log.w(TAG, "3.4-3.5.5 encrypted logins unreadable; user signs in again: " + e);
+            NexLog.note(TAG, "3.4-3.5.5 encrypted logins unreadable; user signs in again: " + SecUtil.redactError(e));
             return null;
         }
     }

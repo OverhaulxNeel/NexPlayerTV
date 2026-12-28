@@ -344,7 +344,7 @@ public class SmbClient  extends SmbUriChunk {
         } catch (Throwable th) {
             startErr.append("full properties: ").append(describeThrowable(th));
             startSum.append("full properties: ").append(firstLine(describeThrowable(th)));
-            Log.e(TAG, "JCIFS context start failed (full properties): " + describeThrowable(th));
+            NexLog.note(TAG, "JCIFS context start failed (full properties): " + describeThrowable(th));
         }
         if (c == null) {
             try {
@@ -358,7 +358,7 @@ public class SmbClient  extends SmbUriChunk {
                 startErr.append("minimal properties: ").append(describeThrowable(th));
                 if (startSum.length() > 0) startSum.append(" | ");
                 startSum.append("minimal properties: ").append(firstLine(describeThrowable(th)));
-                Log.e(TAG, "JCIFS context start failed (minimal properties): " + describeThrowable(th));
+                NexLog.note(TAG, "JCIFS context start failed (minimal properties): " + describeThrowable(th));
             }
         }
         // No SingletonContext fallback: its defaults lack the
@@ -368,7 +368,7 @@ public class SmbClient  extends SmbUriChunk {
         if (c == null) {
             contextStartSource = "none";
             contextStartError = startErr.toString();
-            Log.e(TAG, "JCIFS context could not be started at all: " + contextStartError);
+            NexLog.note(TAG, "JCIFS context could not be started at all: " + contextStartError);
         } else {
             // The context must be able to hand out a URL handler —
             // that is exactly what NPE'd on the TV when it was null.
@@ -381,7 +381,7 @@ public class SmbClient  extends SmbUriChunk {
                         + ") but unusable: " + describeThrowable(th);
                 contextStartSummary = "unusable (" + contextStartSource + "): "
                         + firstLine(describeThrowable(th));
-                Log.e(TAG, "JCIFS context unusable: " + contextStartError);
+                NexLog.note(TAG, "JCIFS context unusable: " + contextStartError);
                 c = null;
                 contextStartSource = "none";
             }

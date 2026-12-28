@@ -44,11 +44,13 @@ public class FileCopier  extends FileCopierBatchChunk {
                                      SmbClient smb,
                                      java.util.concurrent.atomic.AtomicBoolean cancelled,
                                      CopySheet progress, long totalBytes,
-                                     long[] copiedBytes, long size) {
+                                     long[] copiedBytes, long size,
+                                     boolean overwriteAllowed) {
         java.util.concurrent.atomic.AtomicLong shared =
                 new java.util.concurrent.atomic.AtomicLong(copiedBytes[0]);
         String failure = transferFile(activity, src, srcCreds, destFileUri, destIsSmb,
-                destCreds, smb, cancelled, shared, totalBytes, progress, size);
+                destCreds, smb, cancelled, shared, totalBytes, progress, size,
+                overwriteAllowed);
         copiedBytes[0] = shared.get();
         return failure;
     }
@@ -164,8 +166,39 @@ public class FileCopier  extends FileCopierBatchChunk {
     /** v2.5-phone: best-effort removal of everything a folder copy
      *  created (files first, then the dirs deepest-first), after a
      *  cancel — never leave half a copy behind. Never reports. */
+    /** D4 identity of a created destination: {size, mtime, isDir}
+     *  captured when the copy created it. */
+    protected static long[] createdIdentity(String uri, boolean destIsSmb,
+                                            Creds destCreds, SmbClient smb) {
+        try {
+            if (destIsSmb) {
+                SmbFile f = smb.openFile(uri, destCreds.user, destCreds.pass);
+                long mt = 0;
+                try { mt = f.getLastModified(); } catch (Exception ignored) {}
+                return new long[]{f.isDirectory() ? 0 : f.length(), mt,
+                        f.isDirectory() ? 1 : 0};
+            }
+            File f = new File(uri);
+            return new long[]{f.isDirectory() ? 0 : f.length(),
+                    f.lastModified(), f.isDirectory() ? 1 : 0};
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     protected static void deleteCreated(final Activity activity, final SmbClient smb,
                                       final java.util.List<String> created,
+                                      final boolean destIsSmb, final Creds destCreds) {
+        deleteCreated(activity, smb, created, null, destIsSmb, destCreds);
+    }
+
+    /** D4: synchronous, identity-checked. An entry whose size or
+     *  mtime no longer matches what the copy created is a
+     *  different (recreated/replaced) file and is left alone;
+     *  directories go only when empty (delete fails otherwise). */
+    protected static void deleteCreated(final Activity activity, final SmbClient smb,
+                                      final java.util.List<String> created,
+                                      final java.util.Map<String, long[]> identities,
                                       final boolean destIsSmb, final Creds destCreds) {
         if (created == null || created.isEmpty()) return;
         java.util.Collections.sort(created, new java.util.Comparator<String>() {
@@ -175,6 +208,15 @@ public class FileCopier  extends FileCopierBatchChunk {
         });
         for (final String uri : created) {
             try {
+                long[] was = identities == null ? null : identities.get(uri);
+                if (was != null) {
+                    long[] now = createdIdentity(uri, destIsSmb, destCreds, smb);
+                    if (now == null) continue; // already gone / unstatable
+                    if (was[2] != now[2]) continue;
+                    if (was[2] == 0 && was[0] != now[0]) continue;
+                    if (was[2] == 0 && was[1] > 0 && now[1] > 0
+                            && was[1] != now[1]) continue;
+                }
                 if (destIsSmb) smb.openFile(uri, destCreds.user, destCreds.pass).delete();
                 else new File(uri).delete();
             } catch (Exception ignored) {}
@@ -315,9 +357,109 @@ public class FileCopier  extends FileCopierBatchChunk {
                     NexLog.survived("finalize move without activity", e);
                 } finally {
                     TvTransferState.unregisterInFlight(srcUris);
+                    clearMoveManifests(items);
                 }
             }
         }, "nex-move-finalize").start();
+    }
+
+    // ---------------------------------------------------------------
+    // D2 move manifest: what the batch prep actually saw (size +
+    // mtime per file, whole tree for folders), rechecked
+    // immediately before a move deletes its originals. The old
+    // check compared only a top-level file's stale listing size
+    // (and only when > 0); folder entries were deleted unchecked,
+    // so a same-size replacement during a long copy was deleted
+    // against a copy of different bytes. Keyed by normalized URI;
+    // recorded at prep, cleared when a new batch preps the same
+    // item or after the delete check consumes it.
+    // ---------------------------------------------------------------
+    protected static final class MoveManifest {
+        final long size;
+        final long mtime;
+        final java.util.List<FolderTree.Entry> tree; // null = plain file
+        MoveManifest(long size, long mtime, java.util.List<FolderTree.Entry> tree) {
+            this.size = size; this.mtime = mtime; this.tree = tree;
+        }
+    }
+
+    private static final java.util.Map<String, MoveManifest> MOVE_MANIFESTS =
+            java.util.Collections.synchronizedMap(
+                    new java.util.HashMap<String, MoveManifest>());
+
+    protected static void recordMoveManifest(MediaItem item, long size, long mtime,
+                                             java.util.List<FolderTree.Entry> tree) {
+        if (item == null || item.uri == null) return;
+        MOVE_MANIFESTS.put(FileOps.normalizeForCompare(item.uri),
+                new MoveManifest(size, mtime, tree));
+    }
+
+    protected static void clearMoveManifests(java.util.List<MediaItem> items) {
+        if (items == null) return;
+        for (MediaItem it : items) {
+            if (it != null && it.uri != null) {
+                MOVE_MANIFESTS.remove(FileOps.normalizeForCompare(it.uri));
+            }
+        }
+    }
+
+    /** True when the original no longer matches the prep manifest
+     *  (size/mtime changed, tree entries added/removed/changed, or
+     *  the recheck itself failed) — the move must keep it. Without
+     *  a manifest, falls back to the listing-size check for files
+     *  and refuses folders (no manifest = nothing verified). */
+    static boolean originalChanged(MediaItem item, Creds srcCreds, SmbClient smb) {
+        MoveManifest m = MOVE_MANIFESTS.get(
+                FileOps.normalizeForCompare(item.uri));
+        try {
+            if (m == null) {
+                if (item.isDirectory) return true;
+                if (item.size <= 0) return false;
+                long now = item.isSmb
+                        ? smb.openFile(item.uri, srcCreds.user, srcCreds.pass).length()
+                        : new File(item.uri).length();
+                return now != item.size;
+            }
+            if (m.tree == null) {
+                long nowSize, nowMtime;
+                if (item.isSmb) {
+                    SmbFile f = smb.openFile(item.uri, srcCreds.user, srcCreds.pass);
+                    if (!f.exists()) return false; // already gone
+                    nowSize = f.length();
+                    nowMtime = 0;
+                    try { nowMtime = f.getLastModified(); } catch (Exception ignored) {}
+                } else {
+                    File f = new File(item.uri);
+                    if (!f.exists()) return false;
+                    nowSize = f.length();
+                    nowMtime = f.lastModified();
+                }
+                if (nowSize != m.size) return true;
+                return m.mtime > 0 && nowMtime > 0 && nowMtime != m.mtime;
+            }
+            if (item.isSmb) {
+                if (!smb.openFile(item.uri, srcCreds.user,
+                        srcCreds.pass).exists()) return false;
+            } else if (!new File(item.uri).exists()) {
+                return false; // already gone: nothing to keep
+            }
+            java.util.List<FolderTree.Entry> now = item.isSmb
+                    ? FolderTree.walkSmb(smb, item.uri, srcCreds.user, srcCreds.pass)
+                    : FolderTree.walkLocal(new File(item.uri));
+            if (now.size() != m.tree.size()) return true;
+            java.util.Map<String, FolderTree.Entry> byRel =
+                    new java.util.HashMap<>();
+            for (FolderTree.Entry e : m.tree) byRel.put(e.rel, e);
+            for (FolderTree.Entry e : now) {
+                FolderTree.Entry was = byRel.remove(e.rel);
+                if (was == null || was.isDir != e.isDir) return true;
+                if (!e.isDir && was.size != e.size) return true;
+                if (was.mtime > 0 && e.mtime > 0 && was.mtime != e.mtime) return true;
+            }
+            return !byRel.isEmpty();
+        } catch (Exception e) {
+            return true; // inconclusive: keep the original
+        }
     }
 
     /** Synchronous recursive delete of one move original (the
@@ -327,15 +469,18 @@ public class FileCopier  extends FileCopierBatchChunk {
      *  Returns null on success, else the reason. */
     protected static String deleteOriginalSync(android.content.Context ctx, MediaItem item,
                                              Creds srcCreds, SmbClient smb) {
+        if (item.isSmb && srcCreds == null) return "sign-in rejected.";
+        // D2 stale recheck against the prep manifest, immediately
+        // before deleting — a changed original is kept, always.
+        if (originalChanged(item, srcCreds, smb)) {
+            return "it changed while moving, so it was kept.";
+        }
         try {
             if (item.isSmb) {
                 if (srcCreds == null) return "sign-in rejected.";
                 SmbFile root = smb.openFile(item.uri, srcCreds.user, srcCreds.pass);
                 if (!root.exists()) return null; // already gone
                 if (!item.isDirectory) {
-                    if (item.size > 0 && root.length() != item.size) {
-                        return "it changed while moving, so it was kept.";
-                    }
                     root.delete();
                     return null;
                 }
@@ -350,9 +495,6 @@ public class FileCopier  extends FileCopierBatchChunk {
             File root = new File(item.uri);
             if (!root.exists()) return null;
             if (!item.isDirectory) {
-                if (item.size > 0 && root.length() != item.size) {
-                    return "it changed while moving, so it was kept.";
-                }
                 return root.delete() ? null : "could not be deleted.";
             }
             java.util.List<FolderTree.Entry> entries = FolderTree.walkLocal(root);
@@ -389,13 +531,9 @@ public class FileCopier  extends FileCopierBatchChunk {
         });
     }
 
-    /** v3.4.1-phone: one cancel check for every transfer loop.
-     *  The dialog's Cancel button sets the per-copy flag; the
-     *  TvTransferState notification's Cancel action sets the
-     *  service-wide flag (the user may have minimised the app and
-     *  only has the notification). Either one stops the copy. The
-     *  service flag is cleared by TvTransferState.begin(), so a
-     *  later copy never inherits an old cancel. */
+    /** One cancel check for every transfer loop: the dialog's
+     *  Cancel sets the per-copy flag; TvTransferState's shared
+     *  flag is the TV-wide backstop, cleared by begin(). */
     protected static boolean isCancelled(java.util.concurrent.atomic.AtomicBoolean cancelled) {
         return cancelled.get() || TvTransferState.isCancelRequested();
     }

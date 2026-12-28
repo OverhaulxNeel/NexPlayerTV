@@ -164,17 +164,22 @@ public class VlcSmb  extends VlcSmbBrowseChunk {
     private static Parsed parseTracksLocked(Context ctx, String uri,
                                             String user, String pass, long timeoutMs) {
         boolean smb = uri != null && uri.startsWith("smb://");
+        // L14: only a local absolute path (no dot segment) or
+        // an smb:// URI may be parsed here — never an arbitrary
+        // scheme a caller hands in (http/file/playlist SSRF
+        // through the metadata path).
+        boolean local = uri != null && uri.startsWith("/")
+                && !NetworkGuard.hasDotSegment(uri);
+        if (!smb && !local) return null;
+        if (smb && NetworkGuard.hasDotSegment(uri)) return null;
+        final String askedHost = smb ? DataWipe.normalizeHost(uri) : "";
         // 5.3: a computer name becomes its IP for libVLC.
         if (smb) uri = SmbHostResolver.ensureForVlc(uri);
-        pendingUser = user == null ? "" : user;
-        pendingPass = pass == null ? "" : pass;
-        pendingHost = smb ? DataWipe.normalizeHost(uri) : "";
-        dialogAnswered = false;
+        armPendingLogin(smb ? user : "", smb ? pass : "",
+                smb ? DataWipe.normalizeHost(uri) : "", askedHost);
         LibVLC lib = lib(ctx);
-        if (lib == null || uri == null) {
-            pendingUser = "";
-            pendingPass = "";
-            pendingHost = "";
+        if (lib == null) {
+            clearPendingLogin();
             return null;
         }
         Media media = null;
@@ -218,6 +223,9 @@ public class VlcSmb  extends VlcSmbBrowseChunk {
             if (!done) return new Parsed(new IMedia.Track[0], 0, true);
             int n = 0;
             try { n = media.getTrackCount(); } catch (Exception ignored) {}
+            // L14: a hostile file must not mint unbounded tracks.
+            if (n > 128) n = 128;
+            if (n < 0) n = 0;
             java.util.List<IMedia.Track> list = new java.util.ArrayList<>();
             for (int i = 0; i < n; i++) {
                 try {
@@ -236,9 +244,15 @@ public class VlcSmb  extends VlcSmbBrowseChunk {
         } finally {
             try { if (media != null) media.setEventListener(null); } catch (Exception ignored) {}
             try { if (media != null) media.release(); } catch (Exception ignored) {}
-            pendingUser = "";
-            pendingPass = "";
-            pendingHost = "";
+            String resolvedHost = pendingHost;
+            clearPendingLogin();
+            if (smb && sessionOnlyHost(askedHost, resolvedHost)) {
+                java.util.Set<String> hosts = new java.util.HashSet<>();
+                if (!askedHost.isEmpty()) hosts.add(askedHost);
+                if (resolvedHost != null && !resolvedHost.isEmpty())
+                    hosts.add(resolvedHost);
+                forgetStoredCredential(ctx, hosts, false);
+            }
         }
     }
 
@@ -258,6 +272,15 @@ public class VlcSmb  extends VlcSmbBrowseChunk {
      *  removed; 0 when no keystore file/entry exists. */
     public static int forgetStoredCredential(Context ctx,
                                              java.util.Set<String> normalizedHosts) {
+        return forgetStoredCredential(ctx, normalizedHosts, true);
+    }
+
+    /** clearState=false for the session-only purge inside a
+     *  browse/parse: the caller still needs lastError /
+     *  lastNativeDiagnosis from the attempt just finished. */
+    static int forgetStoredCredential(Context ctx,
+                                      java.util.Set<String> normalizedHosts,
+                                      boolean clearState) {
         if (ctx == null || normalizedHosts == null || normalizedHosts.isEmpty()) {
             return 0;
         }
@@ -265,13 +288,14 @@ public class VlcSmb  extends VlcSmbBrowseChunk {
         // the native dialog with the forgotten login afterwards.
         synchronized (VlcSmbBrowseChunk.class) {
             if (normalizedHosts.contains(pendingHost)) {
-                pendingUser = "";
-                pendingPass = "";
+                clearPendingLogin();
             }
         }
-        lastError = "";
-        lastNativeDiagnosis = "";
-        lastDialogError = "";
+        if (clearState) {
+            lastError = "";
+            lastNativeDiagnosis = "";
+            lastDialogError = "";
+        }
         File file = new File(ctx.getApplicationContext()
                 .getDir("keystore", Context.MODE_PRIVATE), "file");
         if (!file.isFile()) return 0;

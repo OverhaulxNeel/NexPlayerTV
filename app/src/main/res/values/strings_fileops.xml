@@ -11,7 +11,6 @@
     <string name="fileops_this_phone">this phone</string>
     <string name="fileops_in_transfer">This is being copied or moved right now. Wait for it to finish, then try again.</string>
     <string name="fileops_in_transfer_note">Busy copying or moving</string>
-    <string name="fileops_share_truncated">Sharing the first %1$d videos of this folder.</string>
 
     <string name="rename_no_permission">NexPlayer needs storage access to rename this. Allow it, then tap Rename again.</string>
     <string name="rename_gone">It isn’t there any more — it may have been moved or deleted.</string>

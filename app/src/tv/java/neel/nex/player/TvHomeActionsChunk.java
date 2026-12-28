@@ -224,7 +224,7 @@ abstract class TvHomeActionsChunk extends TvHomeRowsChunk {
         }
         final String[] names = new String[entries.size()];
         for (int i = 0; i < entries.size(); i++) {
-            names[i] = MediaItem.shortName(entries.get(i).split("\\|", 2)[0]);
+            names[i] = MediaItem.shortName(Prefs.favoriteLabel(entries.get(i)));
         }
         final Dialog dialog = new Dialog(requireContext());
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -323,7 +323,15 @@ abstract class TvHomeActionsChunk extends TvHomeRowsChunk {
         Intent i = new Intent(requireContext(), BrowserActivity.class);
         if (uri.startsWith("smb://")) {
             i.putExtra(BrowserActivity.EXTRA_MODE, BrowserActivity.MODE_SMB);
-            String[] creds = prefs.credsFor(SmbClient.hostOf(uri));
+            // M12: known-different network = saved login not
+            // attached to this tap; sign-in decides instead.
+            boolean knownDifferent = SecUtil.identityKnownDifferent(
+                    requireContext(), SmbClient.hostOf(uri));
+            if (!knownDifferent) {
+                SecUtil.armIdentityRecord(SmbClient.hostOf(uri));
+            }
+            String[] creds = knownDifferent ? null
+                    : prefs.credsFor(SmbClient.hostOf(uri));
             if (creds != null) {
                 i.putExtra(BrowserActivity.EXTRA_SMB_USER, creds[0]);
                 i.putExtra(BrowserActivity.EXTRA_SMB_PASS, creds[1]);

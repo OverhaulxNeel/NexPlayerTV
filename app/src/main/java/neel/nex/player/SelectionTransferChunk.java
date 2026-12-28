@@ -62,7 +62,11 @@ abstract class SelectionTransferChunk extends SelectionDeleteChunk {
         // 4.1 Phase 4: the picker's header line, "3 items · 6.0 GB"
         // (folder sizes are not known yet, so only files count).
         long bytes = 0;
-        for (MediaItem it : items) if (!it.isDirectory && it.size > 0) bytes += it.size;
+        for (MediaItem it : items) {
+            if (!it.isDirectory && it.size > 0) {
+                bytes = FolderTree.saturatingAdd(bytes, it.size);
+            }
+        }
         String summary = activity.getResources().getQuantityString(R.plurals.n_items,
                 items.size(), items.size());
         if (bytes > 0) summary += " \u00B7 " + MediaItem.formatSize(bytes);
@@ -192,6 +196,7 @@ abstract class SelectionTransferChunk extends SelectionDeleteChunk {
         exitSelectionMode();
         if (!failures.isEmpty() || !skipped.isEmpty() || copied < items.size()) {
             TvTransferState.unregisterInFlight(srcUris);
+            FileCopier.clearMoveManifests(items);
             StringBuilder why = new StringBuilder();
             why.append(activity.getString(R.string.sel_copy_partial_title, copied, items.size()));
             for (String s : skipped) {
@@ -218,9 +223,23 @@ abstract class SelectionTransferChunk extends SelectionDeleteChunk {
                 final List<MediaItem> safe = new ArrayList<>();
                 final List<String> changed = new ArrayList<>();
                 for (MediaItem it : items) {
-                    if (!it.isDirectory && it.size > 0 && sizeChanged(it)) changed.add(it.name);
-                    else safe.add(it);
+                    // D2: manifest recheck (size+mtime, whole tree
+                    // for folders) — not just a stale listing size.
+                    FileCopier.Creds c = null;
+                    String[] creds = it.isSmb
+                            ? FileOps.credsFor(activity, it.uri,
+                                    activity.smbUser, activity.smbPass)
+                            : null;
+                    // Guest copies have no login: empty creds, not
+                    // null, so the recheck can still stat the file.
+                    c = new FileCopier.Creds(
+                            creds == null ? "" : creds[0],
+                            creds == null ? "" : creds[1]);
+                    if (FileCopier.originalChanged(it, c, activity.smb)) {
+                        changed.add(it.name);
+                    } else safe.add(it);
                 }
+                FileCopier.clearMoveManifests(items);
                 activity.runOnUiThread(new Runnable() {
                     @Override public void run() {
                         deleteMoveOriginals(items, safe, changed, snap, destTitle, srcUris);
@@ -230,23 +249,6 @@ abstract class SelectionTransferChunk extends SelectionDeleteChunk {
         }, "nex-move-check").start();
     }
 
-    protected boolean sizeChanged(MediaItem it) {
-        try {
-            long now;
-            if (it.isSmb) {
-                String[] c = FileOps.credsFor(activity, it.uri, activity.smbUser, activity.smbPass);
-                now = activity.smb.openFile(it.uri,
-                        c == null ? "" : c[0], c == null ? "" : c[1]).length();
-            } else {
-                java.io.File f = new java.io.File(it.uri);
-                if (!f.exists()) return false; // already gone: delete is a no-op
-                now = f.length();
-            }
-            return now != it.size;
-        } catch (Exception e) {
-            return false; // inconclusive: the delete itself reports honestly
-        }
-    }
 
     protected void deleteMoveOriginals(final List<MediaItem> items, final List<MediaItem> safe,
                                      final List<String> changed,

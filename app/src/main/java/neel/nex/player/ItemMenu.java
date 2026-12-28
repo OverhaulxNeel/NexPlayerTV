@@ -21,7 +21,6 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.core.widget.ImageViewCompat;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -246,7 +245,7 @@ final class ItemMenu {
             p.removeFavoriteUri(item.uri);
             Toast.makeText(a, R.string.fileops_fav_removed, Toast.LENGTH_SHORT).show();
         } else {
-            p.addFavorite(item.name + "|" + item.uri);
+            p.addFavorite(Prefs.encodeFavorite(item.name, item.uri));
             Toast.makeText(a, R.string.fileops_fav_added, Toast.LENGTH_SHORT).show();
         }
     }

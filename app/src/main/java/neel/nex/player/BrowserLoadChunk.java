@@ -92,7 +92,7 @@ abstract class BrowserLoadChunk extends BrowserPickChunk {
                 } catch (Throwable t) {
                     items = new ArrayList<>();
                     err = getString(R.string.browser_listing_failed);
-                    diag = "unexpected error: " + String.valueOf(t.getMessage());
+                    diag = "unexpected error: " + SecUtil.redactError(t);
                 }
                 final List<MediaItem> fItems = items;
                 final String fErr = err;
@@ -125,6 +125,23 @@ abstract class BrowserLoadChunk extends BrowserPickChunk {
                                 new Prefs(BrowserLoadChunk.this)
                                         .saveServer(host, "", fUser, fPass);
                             }
+                            // Record-on-proof (folder listing):
+                            // only a user-armed connect that just
+                            // listed successfully WITH a login
+                            // records the trusted network.
+                            SecUtil.recordIdentityIfArmed(
+                                    BrowserLoadChunk.this, host);
+                            if (smb.lastListTruncated()) {
+                                android.widget.Toast.makeText(
+                                        BrowserLoadChunk.this,
+                                        getString(R.string.browser_list_truncated,
+                                                VlcSmb.MAX_BROWSE_ENTRIES),
+                                        android.widget.Toast.LENGTH_LONG).show();
+                            }
+                        } else if (fMode == MODE_SMB
+                                && fErr != null && !fErr.isEmpty()) {
+                            SecUtil.disarmIdentityRecord(
+                                    SmbClient.hostOf(fUri));
                         }
                         // v3.0-tv: All Videos shows the live
                         // search filter, not the raw scan — the full

@@ -177,10 +177,22 @@ public final class UsbStorageMonitor {
         storageFilter.addAction(Intent.ACTION_MEDIA_UNMOUNTED);
         storageFilter.addAction(Intent.ACTION_MEDIA_EJECT);
         storageFilter.addDataScheme("file");
-        app.registerReceiver(r, storageFilter);
+        // C10: system broadcasts only — not exported to other apps
+        // (NOT_EXPORTED still receives system broadcasts, API 33+).
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            app.registerReceiver(r, storageFilter,
+                    Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            app.registerReceiver(r, storageFilter);
+        }
         IntentFilter otgFilter = new IntentFilter(UsbManager.ACTION_USB_DEVICE_ATTACHED);
         otgFilter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
-        app.registerReceiver(r, otgFilter);
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            app.registerReceiver(r, otgFilter,
+                    Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            app.registerReceiver(r, otgFilter);
+        }
         return r;
     }
 

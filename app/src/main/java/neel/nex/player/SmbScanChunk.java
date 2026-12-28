@@ -215,6 +215,7 @@ abstract class SmbScanChunk extends SmbStateChunk {
             SmbFile[] files = root.listFiles();
             if (files != null) {
                 for (SmbFile f : files) {
+                    if (out.size() >= 64) break; // hostile browse cap
                     String name = f.getName().replace("/", "");
                     if (!name.isEmpty()) out.add(name);
                 }
@@ -236,9 +237,35 @@ abstract class SmbScanChunk extends SmbStateChunk {
      * this network's own DHCP info, and the sort is the shared
      * compareServers() (last-used first, then alphabetical).
      */
+    /** One full scan and whether it PROVED absence: complete
+     *  only when a subnet was swept, the sweep finished inside
+     *  its bound, and the subnet did not change under it. Only
+     *  a complete scan may prune discovered servers / overwrite
+     *  the discovery cache; an incomplete one merges with what
+     *  was already known instead. */
+    public static final class ScanResult {
+        public final List<SmbServer> servers;
+        public final boolean complete;
+        ScanResult(List<SmbServer> servers, boolean complete) {
+            this.servers = servers;
+            this.complete = complete;
+        }
+    }
+
+    /** Pure completeness rule. Tested. */
+    public static boolean scanComplete(String subnetBefore, String subnetAfter,
+                                       boolean sweepFinished) {
+        return sweepFinished && subnetBefore != null
+                && subnetBefore.equals(subnetAfter);
+    }
+
     public List<SmbServer> scanServers(Context ctx) {
+        return scanServersResult(ctx).servers;
+    }
+
+    public ScanResult scanServersResult(Context ctx) {
         final Map<String, SmbServer> found = Collections.synchronizedMap(new HashMap<String, SmbServer>());
-        String subnetBase = wifiSubnetBase(ctx);
+        String subnetBase = scanSubnetBase(ctx);
         final List<String> candidates = new ArrayList<>();
         // The gateway first — it is the router on whatever network this is.
         String gateway = gatewayIp(ctx);
@@ -269,20 +296,42 @@ abstract class SmbScanChunk extends SmbStateChunk {
             });
         }
         pool.shutdown();
-        try { pool.awaitTermination(12, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+        boolean sweepFinished = false;
+        try {
+            sweepFinished = pool.awaitTermination(12, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        // A sweep that timed out proves nothing about the hosts
+        // it never reached: stop the stragglers and report
+        // incomplete, so the caller merges instead of pruning.
+        if (!sweepFinished) pool.shutdownNow();
 
         // 2) mDNS _smb._tcp (runs in parallel, ~4 s).
         try { discoverMdns(ctx, found); } catch (Exception e) { NexLog.survived("mDNS discovery", e); }
 
-        // 3) NetBIOS browse supplement (names only).
+        // 3) NetBIOS browse supplement (names only, capped: a
+        // hostile browse answer must not loop resolveNameToIp
+        // unboundedly).
+        int netbiosSeen = 0;
         for (String name : listServers()) {
+            if (++netbiosSeen > 64) break;
             boolean known = false;
             for (SmbServer s : found.values()) {
                 if (s.name.equalsIgnoreCase(name)) { known = true; break; }
             }
             if (!known) {
                 String ip = resolveNameToIp(name);
-                found.put(ip != null ? ip : name, new SmbServer(name, ip != null ? ip : name));
+                // M7: only a private-LAN address may be listed
+                // from discovery. A name that resolves public
+                // is dropped; an unresolved plain NetBIOS name
+                // stays a name row (never probed, no saved
+                // login is keyed by it without a user tap).
+                if (ip != null && DlnaClient.isPrivateV4(ip)) {
+                    found.put(ip, new SmbServer(name, ip));
+                } else if (ip == null && sanitizeHostName(name) != null) {
+                    found.put(name, new SmbServer(name, name));
+                }
             }
         }
 
@@ -293,7 +342,12 @@ abstract class SmbScanChunk extends SmbStateChunk {
                 return compareServers(a, b, preferred);
             }
         });
-        return out;
+        // Subnet snapshot AFTER the sweep: a network change
+        // mid-scan makes absence on the old subnet prove
+        // nothing about the new one.
+        boolean complete = scanComplete(subnetBase, scanSubnetBase(ctx),
+                sweepFinished);
+        return new ScanResult(out, complete);
     }
 
     /** ONE shared server sort, used by scanServers(), cacheServers()
@@ -327,45 +381,91 @@ abstract class SmbScanChunk extends SmbStateChunk {
     //  (c) the full sweep + mDNS run in the BACKGROUND and merge new
     //      servers in as they are found, instead of blocking the list.
 
+    /** How long a remembered-server list stays instant-display
+     *  fresh without a complete scan re-proving it. Saved logins
+     *  are separate and never expire. */
+    static final long CACHED_SERVERS_TTL_MS = 30L * 24 * 60 * 60_000L;
+
+    /** Pure freshness rule. Tested. An unstamped cache (written
+     *  before timestamps existed) counts as fresh once — the
+     *  next complete scan stamps it; expiring it on update
+     *  would blank phase-1 for every existing install. */
+    public static boolean cachedServersFresh(long stampMs, long nowMs) {
+        return stampMs <= 0
+                || SmbHostResolver.isFresh(stampMs, nowMs, CACHED_SERVERS_TTL_MS);
+    }
+
     /** Servers remembered from earlier scans ("name|ip" in Prefs). */
     public static List<SmbServer> cachedServers(Context ctx) {
         List<SmbServer> out = new ArrayList<>();
         try {
-            for (String e : new Prefs(ctx).cachedServers()) {
+            Prefs prefs = new Prefs(ctx);
+            if (!cachedServersFresh(prefs.cachedServersAt(),
+                    System.currentTimeMillis())) {
+                return out; // stale memory: rediscover, don't resurrect
+            }
+            for (String e : prefs.cachedServers()) {
+                if (out.size() >= 32) break; // cache cap on read
                 String[] p = e.split("\\|", -1);
-                if (p.length >= 2 && !p[1].isEmpty()) out.add(new SmbServer(p[0], p[1]));
+                if (p.length < 2) continue;
+                String addr = p[1].trim();
+                // M7: validate on read — a poisoned/stale cache
+                // entry must not point probes or a saved-login
+                // tap at a public or URI-structured address.
+                boolean okAddr = DlnaClient.isPrivateV4(addr)
+                        || NetworkGuard.isPrivateIpv6(addr)
+                        || (sanitizeHostName(addr) != null
+                                && NetworkGuard.validHostname(addr));
+                if (!okAddr) continue;
+                String name = NetworkGuard.capDisplay(p[0], 64);
+                if (name.isEmpty()) name = addr;
+                boolean dup = false;
+                for (SmbServer existing : out)
+                    if (existing.address.equalsIgnoreCase(addr)) { dup = true; break; }
+                if (!dup) out.add(new SmbServer(name, addr));
             }
         } catch (Exception ignored) {}
         return out;
     }
 
-    /** True when a full scan can sweep a subnet (Wi-Fi DHCP known).
-     *  Only then is a completed scan authoritative for discovered
-     *  servers: without a subnet (e.g. Ethernet) the sweep probes
-     *  nothing, so absence proves nothing and nothing is pruned. */
+    /** True when a full scan can sweep a subnet (Wi-Fi DHCP, or
+     *  Ethernet default route on a /24). Only then can a scan be
+     *  authoritative for discovered servers: without a subnet
+     *  the sweep probes nothing, so absence proves nothing and
+     *  nothing is pruned. */
     public static boolean hasScanSubnet(Context ctx) {
-        return wifiSubnetBase(ctx) != null;
+        return scanSubnetBase(ctx) != null;
     }
 
     /** Display list after a completed scan: live results plus every
-     *  saved host (saved servers are never auto-deleted by a scan),
-     *  deduped by address/name. Cached/quick results are NOT merged
-     *  here — a discovered server the full scan no longer finds is
-     *  stale and drops out instead of living forever. */
+     *  saved host (saved servers are never auto-deleted by a scan).
+     *  Deduped by normalized ADDRESS only — a live row's name is
+     *  attacker-controlled (any LAN device can call itself the
+     *  saved server's name), so a name match must never suppress
+     *  the saved row: on a name collision BOTH rows show, and the
+     *  saved one keeps its saved login. Live rows are deduped by
+     *  address too (first wins). Cached/quick results are NOT
+     *  merged here — a discovered server the full scan no longer
+     *  finds is stale and drops out instead of living forever. */
     public static List<SmbServer> mergeLiveAndSaved(
             List<SmbServer> live, Set<String> savedHosts) {
-        List<SmbServer> out = new ArrayList<>(live);
+        List<SmbServer> out = new ArrayList<>();
+        Set<String> seenAddresses = new HashSet<>();
+        if (live != null) {
+            for (SmbServer s : live) {
+                if (s == null) continue;
+                String addr = DataWipe.normalizeHost(s.address);
+                if (!addr.isEmpty() && !seenAddresses.add(addr)) continue;
+                out.add(s);
+            }
+        }
         if (savedHosts != null) {
             for (String host : savedHosts) {
                 if (host == null || host.isEmpty()) continue;
-                boolean known = false;
-                for (SmbServer f : out) {
-                    if (f.address.equals(host)
-                            || f.name.equalsIgnoreCase(host)) {
-                        known = true; break;
-                    }
-                }
-                if (!known) out.add(new SmbServer(host, host));
+                String addr = DataWipe.normalizeHost(host);
+                if (!addr.isEmpty() && seenAddresses.contains(addr)) continue;
+                if (!addr.isEmpty()) seenAddresses.add(addr);
+                out.add(new SmbServer(host, host));
             }
         }
         return out;
@@ -373,10 +473,20 @@ abstract class SmbScanChunk extends SmbStateChunk {
 
     /** Remember servers for instant display next time (max 10, last-used first). */
     public static void cacheServers(Context ctx, List<SmbServer> servers) {
+        cacheServers(ctx, servers, true);
+    }
+
+    /** @param refreshStamp true only when a COMPLETE scan proved
+     *  this list. An incomplete/no-subnet merge writes the list
+     *  back without refreshing the stamp, so remembered servers
+     *  still expire instead of being re-cached forever. */
+    public static void cacheServers(Context ctx, List<SmbServer> servers,
+                                    boolean refreshStamp) {
         try {
             Set<String> set = new HashSet<>();
             List<SmbServer> sorted = new ArrayList<>(servers);
-            final String preferred = new Prefs(ctx).preferredServer();
+            Prefs prefs = new Prefs(ctx);
+            final String preferred = prefs.preferredServer();
             Collections.sort(sorted, new Comparator<SmbServer>() {
                 @Override public int compare(SmbServer a, SmbServer b) {
                     return compareServers(a, b, preferred);
@@ -384,9 +494,23 @@ abstract class SmbScanChunk extends SmbStateChunk {
             });
             for (SmbServer s : sorted) {
                 if (set.size() >= 10) break;
-                set.add(s.name + "|" + s.address);
+                if (s == null || s.address == null) continue;
+                String addr = s.address.trim();
+                boolean okAddr = DlnaClient.isPrivateV4(addr)
+                        || NetworkGuard.isPrivateIpv6(addr)
+                        || (sanitizeHostName(addr) != null
+                                && NetworkGuard.validHostname(addr));
+                if (!okAddr) continue;
+                // '|'/'\n' in a name would corrupt the cache
+                // record format on the next read.
+                String name = NetworkGuard.capDisplay(s.name, 64)
+                        .replace('|', ' ');
+                set.add((name.isEmpty() ? addr : name) + "|" + addr);
             }
-            new Prefs(ctx).setCachedServers(set);
+            prefs.setCachedServers(set);
+            if (refreshStamp) {
+                prefs.setCachedServersAt(System.currentTimeMillis());
+            }
         } catch (Exception ignored) {}
     }
 
@@ -425,6 +549,10 @@ abstract class SmbScanChunk extends SmbStateChunk {
         for (SmbServer s : cachedServers(ctx)) {
             if (!hosts.contains(s.address)) hosts.add(s.address);
         }
+        // No gateway and no cache (e.g. Ethernet first run):
+        // newFixedThreadPool(0) throws and killed the scan
+        // thread, leaving "Scanning…" forever.
+        if (hosts.isEmpty()) return new ArrayList<>();
         ExecutorService pool = Executors.newFixedThreadPool(Math.min(hosts.size(), 8));
         for (final String ip : hosts) {
             pool.execute(new Runnable() {
@@ -436,7 +564,12 @@ abstract class SmbScanChunk extends SmbStateChunk {
             });
         }
         pool.shutdown();
-        try { pool.awaitTermination(2, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+        try {
+            if (!pool.awaitTermination(2, TimeUnit.SECONDS)) pool.shutdownNow();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            pool.shutdownNow();
+        }
         // Any cached server that did not answer the fast probe is still
         // shown (marked by its cached name) — it may just be asleep or
         // slow; the background full scan will confirm or drop it.
@@ -454,6 +587,9 @@ abstract class SmbScanChunk extends SmbStateChunk {
     }
 
     protected static boolean isSmbPortOpen(String ip, int timeoutMs) {
+        // M7: discovery probes private LAN addresses only —
+        // never a public/CGNAT address from DHCP, cache or mDNS.
+        if (!DlnaClient.isPrivateV4(ip)) return false;
         Socket s = new Socket();
         try {
             s.connect(new InetSocketAddress(ip, 445), timeoutMs);
@@ -473,6 +609,13 @@ abstract class SmbScanChunk extends SmbStateChunk {
             DhcpInfo d = wm.getDhcpInfo();
             if (d == null || d.ipAddress == 0) return null;
             int ip = d.ipAddress;
+            String full = (ip & 0xff) + "." + ((ip >> 8) & 0xff) + "."
+                    + ((ip >> 16) & 0xff) + "." + ((ip >> 24) & 0xff);
+            // M7: sweep only a private-LAN subnet. On a
+            // public/CGNAT Wi-Fi address there is no LAN to
+            // discover and a 254-host sweep would probe the
+            // carrier/ISP network.
+            if (!DlnaClient.isPrivateV4(full)) return null;
             // Assume /24 (the home default and almost every home router).
             return (ip & 0xff) + "." + ((ip >> 8) & 0xff) + "." + ((ip >> 16) & 0xff) + ".";
         } catch (Exception ignored) {
@@ -480,25 +623,115 @@ abstract class SmbScanChunk extends SmbStateChunk {
         }
     }
 
-    /** The Wi-Fi gateway for the current network — the router on
-     *  whatever network this is, discovered from this network's own
-     *  DHCP info. v2.5.6: this replaces the hardcoded router address
-     *  that every scan used to probe first. */
+    /** The gateway for the current network — the router on
+     *  whatever network this is, discovered from this network's
+     *  own DHCP info (Wi-Fi) or Ethernet default route. */
     protected static String gatewayIp(Context ctx) {
         try {
             WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-            if (wm == null) return null;
-            DhcpInfo d = wm.getDhcpInfo();
-            if (d == null || d.gateway == 0) return null;
-            int g = d.gateway;
-            return (g & 0xff) + "." + ((g >> 8) & 0xff) + "." + ((g >> 16) & 0xff) + "." + ((g >> 24) & 0xff);
-        } catch (Exception ignored) {
-            return null;
-        }
+            if (wm != null) {
+                DhcpInfo d = wm.getDhcpInfo();
+                if (d != null && d.gateway != 0) {
+                    int g = d.gateway;
+                    String gw = (g & 0xff) + "." + ((g >> 8) & 0xff) + "."
+                            + ((g >> 16) & 0xff) + "." + ((g >> 24) & 0xff);
+                    // M7: a non-private gateway is not a LAN
+                    // server candidate (carrier/CGNAT route).
+                    if (DlnaClient.isPrivateV4(gw)) return gw;
+                    return ethernetGateway(ctx);
+                }
+            }
+        } catch (Exception ignored) {}
+        return ethernetGateway(ctx);
     }
 
-    /** NBNS (NetBIOS name service) results, cached per IP for the session. */
+    /** Subnet base a full scan may sweep: Wi-Fi DHCP first, else
+     *  an Ethernet default route. Ethernet used to have no sweep
+     *  at all, so discovered servers there were never pruned and
+     *  were re-cached forever. */
+    protected static String scanSubnetBase(Context ctx) {
+        String wifi = wifiSubnetBase(ctx);
+        if (wifi != null) return wifi;
+        String gw = ethernetGateway(ctx);
+        if (gw == null) return null;
+        int dot = gw.lastIndexOf('.');
+        return dot > 0 ? gw.substring(0, dot + 1) : null;
+    }
+
+    /** Default-route gateway ONLY on an Ethernet transport with
+     *  a private IPv4 /24 link address. The transport + prefix
+     *  checks are the safety: on mobile data the default route
+     *  is the carrier's, and sweeping/pruning against it would
+     *  probe a network that is not the user's LAN; on a wider
+     *  prefix a /24 sweep would miss hosts and prune wrongly. */
+    private static String ethernetGateway(Context ctx) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT < 23) return null;
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    ctx.getApplicationContext().getSystemService(
+                            Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return null;
+            android.net.Network n = cm.getActiveNetwork();
+            if (n == null) return null;
+            android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+            if (caps == null || !caps.hasTransport(
+                    android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                return null;
+            }
+            android.net.LinkProperties lp = cm.getLinkProperties(n);
+            if (lp == null) return null;
+            boolean prefix24 = false;
+            for (android.net.LinkAddress la : lp.getLinkAddresses()) {
+                java.net.InetAddress a = la.getAddress();
+                if (a instanceof java.net.Inet4Address
+                        && la.getPrefixLength() == 24
+                        && DlnaClient.isPrivateV4(a.getHostAddress())) {
+                    prefix24 = true;
+                }
+            }
+            if (!prefix24) return null;
+            for (android.net.RouteInfo r : lp.getRoutes()) {
+                if (r.isDefaultRoute() && r.getGateway() != null) {
+                    String g = r.getGateway().getHostAddress();
+                    if (g != null && DlnaClient.isPrivateV4(g)) return g;
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    /** NBNS (NetBIOS name service) results, cached per IP.
+     *  TTL-bound: a DHCP-reassigned address must not keep the
+     *  previous device's name for the whole session. */
     protected static final Map<String, String> NAME_CACHE = Collections.synchronizedMap(new HashMap<String, String>());
+    private static final Map<String, Long> NAME_CACHE_AT =
+            Collections.synchronizedMap(new HashMap<String, Long>());
+    static final long NAME_CACHE_TTL_MS = 10 * 60_000L;
+
+    protected static String cachedName(String key) {
+        String name = NAME_CACHE.get(key);
+        if (name == null) return null;
+        Long at = NAME_CACHE_AT.get(key);
+        if (at == null || !SmbHostResolver.isFresh(
+                at, System.currentTimeMillis(), NAME_CACHE_TTL_MS)) {
+            NAME_CACHE.remove(key);
+            NAME_CACHE_AT.remove(key);
+            return null;
+        }
+        return name;
+    }
+
+    protected static void rememberName(String key, String name) {
+        synchronized (NAME_CACHE) {
+            // Bounded like the other session caches.
+            if (NAME_CACHE.size() > 512) {
+                NAME_CACHE.clear();
+                NAME_CACHE_AT.clear();
+            }
+            NAME_CACHE.put(key, name);
+            NAME_CACHE_AT.put(key, System.currentTimeMillis());
+        }
+    }
 
     /** 4.5.0: drop cached display names for these hosts (forget a
      *  server, see DataWipe) — by address key and by cached name,
@@ -513,6 +746,7 @@ abstract class SmbScanChunk extends SmbStateChunk {
                 java.util.Map.Entry<String, String> e = it.next();
                 if (normalizedHosts.contains(DataWipe.normalizeHost(e.getKey()))
                         || normalizedHosts.contains(DataWipe.normalizeHost(e.getValue()))) {
+                    NAME_CACHE_AT.remove(e.getKey());
                     it.remove();
                 }
             }
@@ -522,6 +756,7 @@ abstract class SmbScanChunk extends SmbStateChunk {
     /** 4.5.0: Settings > Clear cache — every cached display name. */
     public static void clearCachedNames() {
         NAME_CACHE.clear();
+        NAME_CACHE_AT.clear();
     }
 
     /**
