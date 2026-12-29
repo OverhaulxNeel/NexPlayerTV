@@ -11,10 +11,18 @@ It finds the server on your Wi-Fi, signs in once, remembers the login
 encrypted, and plays everything with real VLC codecs — 1080p series,
 4K HDR movies — on a clean Leanback home screen made for the TV.
 
-Package: `neel.nex.player` · Current version: **7.1.0** (Dec 2026,
-versionCode 72) · Latest release: [v7.0.4](https://github.com/OverhaulxNeel/NexPlayerTV/releases/tag/v7.0.4).
+Package: `neel.nex.player` · Current version: **7.1.1** (Dec 2026,
+versionCode 73) · Latest release: [v7.1.1](https://github.com/OverhaulxNeel/NexPlayerTV/releases/tag/v7.1.1).
 
 The phone version lives in the separate [NexPlayer](https://github.com/OverhaulxNeel/NexPlayer) repo.
+
+## What's new in 7.1.1
+
+- Discovery/SMB, DLNA, player, library/history/favourites and
+  APK/install hardening round: bounded discovery and listing caps,
+  stricter track/history/favourite matching, partial-list and
+  unreadable-folder notices, and a USB storage crash gate for
+  older Android versions (OTG behaviour unchanged).
 
 ## What's new in 7.1.0
 

@@ -140,6 +140,7 @@ public class ApkInstaller  extends ApkPromptChunk {
                     .setTitle(R.string.apk_install_signin_title)
                     .setMessage(R.string.apk_install_signin_msg)
                     .setPositiveButton(android.R.string.ok, null)
+                    .setOnDismissListener(d -> releaseInstall())
                     .show();
             return;
         }
@@ -151,6 +152,7 @@ public class ApkInstaller  extends ApkPromptChunk {
                             + " — larger than the " + MediaItem.formatSize(MAX_APK_BYTES)
                             + " limit for an APK download, so it will not be downloaded.")
                     .setPositiveButton(android.R.string.ok, null)
+                    .setOnDismissListener(d -> releaseInstall())
                     .show();
             return;
         }
@@ -275,8 +277,9 @@ public class ApkInstaller  extends ApkPromptChunk {
                 activity.runOnUiThread(new Runnable() {
                     @Override public void run() {
                         try { progress.dismiss(); } catch (Exception ignored) {}
-                        if (activity.isFinishing()) return;
+                        if (activity.isFinishing()) { releaseInstall(); return; }
                         if (fError != null) {
+                            releaseInstall();
                             Toast.makeText(activity, fError, Toast.LENGTH_SHORT).show();
                             if (fCancelled) return; // no diag dialog for a user cancel
                             // v1.5: on-screen diagnostics — the TV
@@ -297,6 +300,7 @@ public class ApkInstaller  extends ApkPromptChunk {
                                 new AlertDialog.Builder(activity)
                                 .setTitle("Install this APK?")
                                 .setOnDismissListener(d -> {
+                                    releaseInstall();
                                     if (!installChosen[0]
                                             && fStaging != null) {
                                         try { fStaging.delete(); }
@@ -367,6 +371,7 @@ public class ApkInstaller  extends ApkPromptChunk {
      *  (MediaStore, Android 10+ — no storage permission needed for
      *  the app's own file). Returns the content URI, or null. */
     protected static Uri publishToDownloads(Activity activity, File apkFile) {
+        Uri inserted = null;
         try {
             ContentValues values = new ContentValues();
             values.put(MediaStore.MediaColumns.DISPLAY_NAME, apkFile.getName());
@@ -374,11 +379,18 @@ public class ApkInstaller  extends ApkPromptChunk {
                     "application/vnd.android.package-archive");
             values.put(MediaStore.MediaColumns.RELATIVE_PATH,
                     Environment.DIRECTORY_DOWNLOADS);
+            // D15: pending until fully written — no partial APK
+            // visible/installable in Downloads mid-copy.
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
             ContentResolver resolver = activity.getContentResolver();
             Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            inserted = uri;
             if (uri == null) return null;
             OutputStream out = resolver.openOutputStream(uri);
-            if (out == null) return null;
+            if (out == null) {
+                try { resolver.delete(uri, null, null); } catch (Exception ignored) {}
+                return null;
+            }
             // try-with-resources: out closes even when opening
             // the input fails, and both close even if one
             // close() throws.
@@ -388,9 +400,18 @@ public class ApkInstaller  extends ApkPromptChunk {
                 int n;
                 while ((n = in.read(buf)) >= 0) o.write(buf, 0, n);
             }
+            ContentValues done = new ContentValues();
+            done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            resolver.update(uri, done, null, null);
             return uri;
         } catch (Exception e) {
             NexLog.survived(TAG, "publish to Downloads failed", e);
+            // D15: delete the partial row, never leave it behind.
+            if (inserted != null) {
+                try {
+                    activity.getContentResolver().delete(inserted, null, null);
+                } catch (Exception ignored) {}
+            }
             return null;
         }
     }

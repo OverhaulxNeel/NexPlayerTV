@@ -399,6 +399,14 @@ final class FileOps {
                 if (tmp == null || !src.renameTo(tmp)) {
                     return Outcome.failed(a.getString(R.string.rename_not_allowed_local));
                 }
+                // C3: on a case-SENSITIVE filesystem dst.exists()
+                // meant a DISTINCT file. Proof: after moving src
+                // aside, dst must be gone; if it is still there it
+                // is another file — roll back and refuse.
+                if (dst.exists() || isSymlink(dst)) {
+                    tmp.renameTo(src);
+                    return Outcome.failed(a.getString(R.string.rename_exists, newName));
+                }
                 if (!tmp.renameTo(dst)) {
                     tmp.renameTo(src); // roll back, best effort
                     return Outcome.failed(a.getString(R.string.rename_not_allowed_local));
@@ -480,6 +488,12 @@ final class FileOps {
                             ".nex-rename-" + System.nanoTime(), true, item.isDirectory);
                     SmbFile tmp = smb.openFile(tmpUri, creds[0], creds[1]);
                     src.renameTo(tmp);
+                    // C3: distinct-file proof as local — dst still
+                    // existing after src moved aside = another file.
+                    if (dst.exists()) {
+                        try { tmp.renameTo(src); } catch (Exception ignored) {}
+                        return Outcome.failed(a.getString(R.string.rename_exists, newName));
+                    }
                     try {
                         tmp.renameTo(dst);
                     } catch (Exception e) {

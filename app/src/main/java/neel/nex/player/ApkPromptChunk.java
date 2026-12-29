@@ -89,6 +89,11 @@ abstract class ApkPromptChunk extends ApkDiagChunk {
                                      final String user, final String pass,
                                      final SmbClient smb) {
         if (activity == null || activity.isFinishing() || item == null) return;
+        if (!tryAcquireInstall()) {
+            Toast.makeText(activity, "An install is already in progress",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
         // Fail closed at the installer door too: only an SMB/local
         // .apk path may enter, never a DLNA/http title spoof.
         if (!item.isInstallableApk()) {
@@ -181,7 +186,8 @@ abstract class ApkPromptChunk extends ApkDiagChunk {
                 }
                 activity.runOnUiThread(new Runnable() {
                     @Override public void run() {
-                        if (activity.isFinishing()) return;
+                        if (activity.isFinishing()) { releaseInstall(); return; }
+                        final boolean[] installChosen = {false};
                         String sizeText = fSize > 0
                                 ? MediaItem.formatSize(fSize) : "Unknown";
                         AlertDialog.Builder b = new AlertDialog.Builder(activity)
@@ -193,6 +199,7 @@ abstract class ApkPromptChunk extends ApkDiagChunk {
                                 .setPositiveButton(R.string.apk_install_install,
                                         new DialogInterface.OnClickListener() {
                                     @Override public void onClick(DialogInterface d, int which) {
+                                        installChosen[0] = true;
                                         checkPermissionAndDownload(activity, item,
                                                 creds == null ? "" : creds.user,
                                                 creds == null ? "" : creds.pass, smb);
@@ -212,6 +219,9 @@ abstract class ApkPromptChunk extends ApkDiagChunk {
                                 }
                             });
                         }
+                        b.setOnDismissListener(d -> {
+                            if (!installChosen[0]) releaseInstall();
+                        });
                         b.show();
                     }
                 });
@@ -243,6 +253,7 @@ abstract class ApkPromptChunk extends ApkDiagChunk {
                         }
                     })
                     .setNegativeButton(android.R.string.cancel, null)
+                    .setOnDismissListener(d -> releaseInstall())
                     .show();
             return;
         }
@@ -256,6 +267,7 @@ abstract class ApkPromptChunk extends ApkDiagChunk {
                 && ContextCompat.checkSelfPermission(activity,
                         Manifest.permission.WRITE_EXTERNAL_STORAGE)
                         != PackageManager.PERMISSION_GRANTED) {
+            final boolean[] proceeded = {false};
             pendingItem = item;
             pendingUser = user;
             pendingPass = pass;
@@ -266,6 +278,7 @@ abstract class ApkPromptChunk extends ApkDiagChunk {
                     .setPositiveButton(R.string.apk_install_storage_allow,
                             new DialogInterface.OnClickListener() {
                         @Override public void onClick(DialogInterface d, int which) {
+                            proceeded[0] = true;
                             ActivityCompat.requestPermissions(activity,
                                     new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
                                     REQUEST_WRITE_STORAGE);
@@ -274,6 +287,7 @@ abstract class ApkPromptChunk extends ApkDiagChunk {
                     .setNegativeButton(android.R.string.cancel,
                             new DialogInterface.OnClickListener() {
                         @Override public void onClick(DialogInterface d, int which) {
+                            proceeded[0] = true;
                             // No permission, no problem: download into
                             // the app-private Downloads dir instead.
                             MediaItem it = pendingItem;
@@ -282,6 +296,9 @@ abstract class ApkPromptChunk extends ApkDiagChunk {
                             clearPending();
                             if (it != null) ApkInstaller.downloadAndInstall(activity, it, u, p, s, false);
                         }
+                    })
+                    .setOnDismissListener(d -> {
+                        if (!proceeded[0]) { clearPending(); releaseInstall(); }
                     })
                     .show();
             return;
@@ -302,7 +319,10 @@ abstract class ApkPromptChunk extends ApkDiagChunk {
         clearPending();
         boolean granted = grantResults != null && grantResults.length > 0
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-        if (activity == null || activity.isFinishing() || it == null) return;
+        if (activity == null || activity.isFinishing() || it == null) {
+            releaseInstall();
+            return;
+        }
         ApkInstaller.downloadAndInstall(activity, it, u, p, s, granted);
     }
 

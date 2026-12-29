@@ -33,7 +33,7 @@ import java.io.File;
  *   - SMB: JCIFS-ng SmbFile.delete() with the SAME saved login the
  *     browser already uses for that server/share (resolveCreds mirrors
  *     ApkInstaller.resolveCreds: passed-in login first, then the saved
- *     login in Prefs — never guest, never a new auth path).
+ *     login in Prefs — guest last, never a new auth path).
  *
  * Purely additive: nothing in the browser, player or history is changed
  * except through the callbacks below. Always confirmed, never silent.
@@ -100,7 +100,7 @@ abstract class FileDeletePromptChunk {
 
     /** v2.5-phone: same credential resolution as the old deleteSmb /
      *  ApkInstaller.resolveCreds — passed-in login first, then the
-     *  saved login for this host in Prefs. Never guest; null when
+     *  saved login for this host in Prefs. Guest last; null when
      *  no login is on file anywhere (caller must ask to sign in). */
     protected static Creds resolveCreds(Activity activity, String uri, String user, String pass) {
         if (user != null && !user.isEmpty()) {
@@ -111,7 +111,11 @@ abstract class FileDeletePromptChunk {
             String[] saved = new Prefs(activity).autoCredsFor(host);
             if (saved != null) return new Creds(saved[0], saved[1]);
         } catch (Exception ignored) {}
-        return null;
+        // C15: guest is a real candidate (guest browse/rename
+        // already work) — a guest-writable share copies/deletes
+        // without demanding a sign-in that may not exist. A guest
+        // denial still fails honestly / bounces to sign-in.
+        return new Creds("", "");
     }
 
     /** v2.5-phone: true when this item is a STORAGE ROOT — it must

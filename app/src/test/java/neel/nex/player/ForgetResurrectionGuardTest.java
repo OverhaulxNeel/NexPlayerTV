@@ -62,7 +62,7 @@ public class ForgetResurrectionGuardTest {
         // The only saveServer in the browser flow is the proven
         // loadShares success; setup/manual/FileOps dialogs save none.
         String signIn = main("BrowserSignInChunk.java");
-        assertTrue(signIn.contains(".saveServer(host, \"\", fUser, fPass)"));
+        assertTrue(signIn.contains(".saveServerAsync(host, \"\", fUser, fPass)"));
         assertFalse(signIn.contains("saveServer(host, \"\", smbUser"));
         assertFalse(main("SmbSetupCredsChunk.java").contains(".saveServer("));
         assertFalse(main("FileOps.java").contains(".saveServer("));

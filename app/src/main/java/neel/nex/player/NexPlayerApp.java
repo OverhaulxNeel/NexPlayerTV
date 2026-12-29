@@ -47,6 +47,9 @@ public class NexPlayerApp extends Application {
 
     private static final java.util.concurrent.atomic.AtomicBoolean PREWARMED =
             new java.util.concurrent.atomic.AtomicBoolean();
+    private static volatile boolean realPlaybackStarting = false;
+    /** B17: real playback wins; prewarm yields. */
+    static void noteRealPlaybackStarting() { realPlaybackStarting = true; }
 
     /** Font/LibVLC prewarm (phone 7.0.0): first playback after
      *  install spent 18.7 s building the fontconfig database
@@ -91,7 +94,7 @@ public class NexPlayerApp extends Application {
                             android.os.Process.THREAD_PRIORITY_DEFAULT);
                 } catch (Throwable ignored) {}
                 long t0 = android.os.SystemClock.elapsedRealtime();
-                boolean ok = playTinyClip(app, lib);
+                boolean ok = playTinyClip(app, lib) || fontCachePresent(app);
                 long ms = android.os.SystemClock.elapsedRealtime() - t0;
                 NexLog.note("font-db prewarm " + ms + "ms"
                         + (ms > 500 ? " (>500ms threshold)" : ""));
@@ -233,7 +236,11 @@ public class NexPlayerApp extends Application {
             });
             player.setMedia(media);
             player.play();
-            done.await(40, java.util.concurrent.TimeUnit.SECONDS);
+            long deadline = System.currentTimeMillis() + 40_000L;
+            while (!realPlaybackStarting
+                    && System.currentTimeMillis() < deadline) {
+                if (done.await(100, java.util.concurrent.TimeUnit.MILLISECONDS)) break;
+            }
         } catch (Throwable ignored) {
         } finally {
             try { if (player != null) player.stop(); } catch (Throwable ignored) {}

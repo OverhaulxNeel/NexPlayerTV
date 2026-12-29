@@ -103,12 +103,13 @@ public final class FolderTree {
      *  first). */
     public static List<Entry> walkLocal(File root) throws Exception {
         List<Entry> out = new ArrayList<>();
-        walkLocalInto(root, root.getCanonicalPath(), "", out);
+        walkLocalInto(root, root.getCanonicalPath(), "", out,
+                root.getCanonicalPath());
         return out;
     }
 
     private static void walkLocalInto(File dir, String dirCanonical, String relPrefix,
-                                      List<Entry> out) throws Exception {
+                                      List<Entry> out, String rootCanonical) throws Exception {
         if (depth(relPrefix) > MAX_DEPTH || out.size() > MAX_ENTRIES) {
             throw new java.io.IOException(
                     "This folder is too deep or too large to process safely.");
@@ -135,10 +136,18 @@ public final class FolderTree {
                 }
                 out.add(new Entry(f.getAbsolutePath(), rel, f.getName(), true, 0,
                         false, f.lastModified()));
-                walkLocalInto(f, canonical, rel, out);
+                walkLocalInto(f, canonical, rel, out, rootCanonical);
             } else {
+                // C12: symlink-to-file escaping the tree: copy must
+                // refuse it (unsafeName), delete removes the link.
+                boolean escape = false;
+                try {
+                    String canon = f.getCanonicalPath();
+                    escape = !canon.equals(rootCanonical)
+                            && !canon.startsWith(rootCanonical + File.separator);
+                } catch (Exception ignored) { escape = true; }
                 out.add(new Entry(f.getAbsolutePath(), rel, f.getName(), false,
-                        f.length(), false, f.lastModified()));
+                        escape ? 0 : f.length(), escape, f.lastModified()));
             }
         }
     }
@@ -150,12 +159,21 @@ public final class FolderTree {
                                       String user, String pass) throws Exception {
         List<Entry> out = new ArrayList<>();
         SmbFile root = smb.openFile(ensureTrailingSlash(rootUri), user, pass);
-        walkSmbInto(smb, root, "", false, out);
+        java.util.Set<String> visited = new java.util.HashSet<>();
+        visited.add(visitKey(rootUri));
+        walkSmbInto(smb, root, "", false, out, visited);
         return out;
     }
 
+    private static String visitKey(String uri) {
+        String u = uri == null ? "" : uri;
+        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        return u.toLowerCase(java.util.Locale.ROOT);
+    }
+
     private static void walkSmbInto(SmbClient smb, SmbFile dir, String relPrefix,
-                                    boolean parentUnsafe, List<Entry> out) throws Exception {
+                                    boolean parentUnsafe, List<Entry> out,
+                                    java.util.Set<String> visited) throws Exception {
         if (depth(relPrefix) > MAX_DEPTH || out.size() > MAX_ENTRIES) {
             throw new java.io.IOException(
                     "This folder is too deep or too large to process safely.");
@@ -182,7 +200,12 @@ public final class FolderTree {
             try { mtime = f.lastModified(); } catch (Exception ignored) {}
             if (f.isDirectory()) {
                 out.add(new Entry(uri, rel, name, true, 0, unsafe, mtime));
-                walkSmbInto(smb, f, rel, unsafe, out);
+                // C12: junction/cycle guard — a directory already
+                // visited (by normalized URI) is listed once and
+                // never recursed into again.
+                if (visited.add(visitKey(uri))) {
+                    walkSmbInto(smb, f, rel, unsafe, out, visited);
+                }
             } else {
                 long len = 0;
                 try { len = f.length(); } catch (Exception ignored) {}

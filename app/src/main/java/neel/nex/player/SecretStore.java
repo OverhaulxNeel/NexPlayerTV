@@ -86,7 +86,10 @@ final class SecretStore {
     }
 
     @RequiresApi(Build.VERSION_CODES.M)
-    private static SecretKey key() throws Exception {
+    // D7: synchronized — two first-use seals must not both
+    // generate and overwrite the alias, orphaning ciphertext
+    // sealed under the first key.
+    private static synchronized SecretKey key() throws Exception {
         KeyStore ks = KeyStore.getInstance(KEYSTORE);
         ks.load(null);
         KeyStore.Entry entry = ks.getEntry(ALIAS, null);

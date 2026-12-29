@@ -3,7 +3,7 @@ import static org.junit.Assert.*;
 import org.junit.Test;import java.io.File;import java.nio.charset.StandardCharsets;import java.nio.file.Files;
 public class Tv604Test{
  private static String read(String r)throws Exception{for(String c:new String[]{r,"app/"+r}){File f=new File(c);if(f.isFile())return new String(Files.readAllBytes(f.toPath()),StandardCharsets.UTF_8);}fail(r);return "";}
- @Test public void version()throws Exception{String g=read("build.gradle");assertTrue(g.contains("versionCode 72"));assertTrue(g.contains("versionName '7.1.0'"));}
+ @Test public void version()throws Exception{String g=read("build.gradle");assertTrue(g.contains("versionCode 73"));assertTrue(g.contains("versionName '7.1.1'"));}
  @Test public void noActivityTransition()throws Exception{String t=read("src/main/java/neel/nex/player/ThemedActivity.java");assertFalse(t.contains("overridePendingTransition"));assertFalse(read("src/main/res/values/themes.xml").contains("NexWindowAnim"));}
  @Test public void starState()throws Exception{String b=read("src/main/java/neel/nex/player/BrowserActionsChunk.java");assertTrue(b.contains("pinned ? R.drawable.ic_star : R.drawable.ic_star_outline"));assertTrue(read("src/tv/res/layout/activity_browser.xml").contains("@drawable/tv_header_icon_bg"));}
  @Test public void selectorCrossfades()throws Exception{for(String d:new String[]{"card_bg","input_bg","chip_filter_bg","option_bg","row_bg_selectable","favorite_row_bg","tv_header_icon_bg"}){String s=read("src/tv/res/drawable/"+d+".xml");assertTrue(d,s.contains("enterFadeDuration=\"120\""));assertTrue(d,s.contains("exitFadeDuration=\"120\""));}}

@@ -58,7 +58,7 @@
         <activity android:name=".PlayerActivity"
             android:exported="false"
             android:theme="@style/Theme.NexPlayer.Player"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|density|fontScale|locale|layoutDirection|uiMode"
             android:screenOrientation="landscape" />
         <activity android:name=".SettingsActivity" android:exported="false" />
         <activity android:name=".SetupWizardActivity" android:exported="false" />

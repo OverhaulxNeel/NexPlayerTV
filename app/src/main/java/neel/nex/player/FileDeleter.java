@@ -56,6 +56,12 @@ public class FileDeleter  extends FileDeleteRunChunk {
             }
         } catch (Exception e) {
             out.failure = item.isSmb ? classifySmbError(e) : classifyLocalError(e);
+            // C15: guest denied -> offer sign-in instead of dead end.
+            if (item.isSmb && creds != null && creds.user.isEmpty()
+                    && allowSignInAsk && isAuthFailure(e)) {
+                out.needsSignIn = true;
+                out.failure = null;
+            }
             return out;
         }
         out.total = entries.size() + 1;
@@ -175,6 +181,17 @@ public class FileDeleter  extends FileDeleteRunChunk {
      *  NT_STATUS_OBJECT_NAME_NOT_FOUND, NT_STATUS_SHARING_VIOLATION,
      *  NT_STATUS_LOGON_FAILURE) — those are what the message is
      *  classified from, never a generic "could not delete". */
+    static boolean isAuthFailure(Exception e) {
+        if (e instanceof SmbException) {
+            int st = ((SmbException) e).getNtStatus();
+            if (st == 0xC0000022 || st == 0xC000006D) return true;
+        }
+        String up = String.valueOf(e == null ? "" : e.getMessage())
+                .toUpperCase(java.util.Locale.US);
+        return up.contains("ACCESS_DENIED") || up.contains("ACCESS IS DENIED")
+                || up.contains("LOGON_FAILURE");
+    }
+
     protected static String classifySmbError(Exception e) {
         String m = e == null ? "" : String.valueOf(e.getMessage());
         String up = m.toUpperCase(java.util.Locale.US);

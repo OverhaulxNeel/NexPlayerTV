@@ -212,6 +212,20 @@ abstract class ApkDiagChunk {
     protected static String workingVariantUser = "";
     protected static String workingVariantPass = "";
     protected static String workingVariantLabel = "";
+    // D15: single-flight — overlapping attempts shared staging
+    // clear + static diag/variant state and corrupted each other.
+    protected static final java.util.concurrent.atomic.AtomicBoolean
+            INSTALL_IN_FLIGHT = new java.util.concurrent.atomic.AtomicBoolean(false);
+    protected static boolean tryAcquireInstall() {
+        return INSTALL_IN_FLIGHT.compareAndSet(false, true);
+    }
+    protected static void releaseInstall() {
+        workingVariantUri = null;
+        workingVariantUser = "";
+        workingVariantPass = "";
+        workingVariantLabel = "";
+        INSTALL_IN_FLIGHT.set(false);
+    }
 
     /** v1.5: a login plus where it came from — the diagnosis needs
      *  the source, not just the values. */

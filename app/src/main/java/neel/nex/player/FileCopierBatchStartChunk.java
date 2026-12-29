@@ -29,7 +29,7 @@ import jcifs.smb.SmbFile;
  *   - SMB sides: JCIFS-ng streams — SmbFile.getInputStream() to
  *     read, SmbFile.getOutputStream() to write — with the SAME
  *     saved-login resolution as delete/APK install (passed-in
- *     login first, then the saved login in Prefs — never guest).
+ *     login first, then the saved login in Prefs — guest last).
  * Every direction is just a stream copy between those two engines;
  * the bytes always flow through the phone (no server-side copy).
  *
@@ -53,7 +53,7 @@ abstract class FileCopierBatchStartChunk extends FileCopierTransferChunk {
 
     /** Same credential resolution as delete / APK install:
      *  passed-in login first, then the saved login for this host
-     *  in Prefs — never guest. Returns null when no login is on
+     *  in Prefs — guest last. Returns null when no login is on
      *  file anywhere (caller must ask the user to sign in). */
     protected static Creds resolveCreds(Activity activity, String uri,
                                       String user, String pass) {
@@ -65,7 +65,11 @@ abstract class FileCopierBatchStartChunk extends FileCopierTransferChunk {
             String[] saved = new Prefs(activity).autoCredsFor(host);
             if (saved != null) return new Creds(saved[0], saved[1]);
         } catch (Exception ignored) {}
-        return null;
+        // C15: guest is a real candidate (guest browse/rename
+        // already work) — a guest-writable share copies/deletes
+        // without demanding a sign-in that may not exist. A guest
+        // denial still fails honestly / bounces to sign-in.
+        return new Creds("", "");
     }
 
     /** Join a (decoded) name/rel path onto a destination folder.
@@ -234,7 +238,7 @@ abstract class FileCopierBatchStartChunk extends FileCopierTransferChunk {
     // folders mixed) into ONE destination folder, one after another
     // on ONE background thread. Same engines as a single-file copy
     // (buffered streams locally, JCIFS streams for SMB, same
-    // saved-login resolution, never guest). A failure on one item is
+    // saved-login resolution, guest last). A failure on one item is
     // recorded and the rest still go; the summary at the end is
     // honest about what went, what failed, and what the user
     // skipped. Cancelling stops the copy and removes the partial

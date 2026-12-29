@@ -1,5 +1,34 @@
 # NexPlayerTV Changelog
 
+## 7.1.1 — 29 Dec 2026 (versionCode 73)
+
+Hardening and correctness round across discovery/SMB, DLNA,
+player, library/history/favourites and APK handling. UI,
+D-pad selectors, fluidity and playback logic unchanged. [kept]
+
+- Discovery/SMB: bounded scan/listing work, stricter server and
+  share handling, sign-in bound to its server, and a clear
+  notice when a server list may be incomplete. [fixed]
+- DLNA/player: bounded discovered-server and entry caps, entries
+  stay on private LAN addresses, duplicate track names are not
+  auto-matched, and player state/track handling is guarded
+  against stale or partial data. [fixed]
+- Library/history/favourites: search matches tokens in any
+  order, sorting is null-safe, future-dated history cannot become
+  immortal, favourite keys fold host/port spelling, thumbnail
+  keys are stable, and unreadable folders say so instead of
+  showing empty. [fixed]
+- USB: storage enumeration is gated to the Android version that
+  supports it, so older versions use the existing fallback
+  instead of crashing; OTG detection and UI unchanged. [fixed]
+- APK/caps/security: install prompts and diagnostics are
+  bounded and guarded, file operations keep their containment
+  and size caps, and saved-login storage stays encrypted with
+  no plain-text fallback. [fixed/kept]
+
+### Contributors
+- [Chitrarthrai](https://github.com/chitrarthrai) — VAPT security audit and hardening: security review, encrypted saved logins, traversal and credential-leak fixes, minified release hardening. [kept]
+
 ## 7.1.0 — 28 Dec 2026 (versionCode 72)
 
 Security port round (Group A + B) from the phone audit fixes,
