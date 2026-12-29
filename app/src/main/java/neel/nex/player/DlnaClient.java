@@ -263,7 +263,15 @@ final class DlnaClient {
             discoverer = new MediaDiscoverer(lib, "upnp");
             servers = discoverer.getMediaList();
             servers.setEventListener(DlnaClient::onServerEvent, null);
-            discoverer.start();
+            // C10: a failed start must not leave a dead non-null
+            // discoverer registered forever — clear it so the
+            // next open retries.
+            if (!discoverer.start()) {
+                try { servers.setEventListener(null, null); } catch (Throwable ignored) {}
+                try { discoverer.release(); } catch (Throwable ignored) {}
+                servers = null;
+                discoverer = null;
+            }
         } catch (Throwable t) {
             NexLog.survived(TAG, "dlna discovery failed", t);
         }
@@ -324,7 +332,31 @@ final class DlnaClient {
 
     /** Lists a UPnP folder. Blocking: call off the main thread.
      *  Empty list on failure (the browser shows its empty state). */
+    /** C6/C22: last list was partial (watchdog) / concurrency cap. */
+    static volatile boolean lastListTruncated = false;
+    private static final java.util.concurrent.Semaphore LIST_PERMITS =
+            new java.util.concurrent.Semaphore(4);
+
     static List<MediaItem> listFolder(Context c, String uri) {
+        boolean acquired = false;
+        try {
+            acquired = LIST_PERMITS.tryAcquire(5, TimeUnit.SECONDS);
+            if (!acquired) {
+                lastListTruncated = true;
+                return new ArrayList<>();
+            }
+            return listFolderInner(c, uri);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            lastListTruncated = true;
+            return new ArrayList<>();
+        } finally {
+            if (acquired) LIST_PERMITS.release();
+        }
+    }
+
+    private static List<MediaItem> listFolderInner(Context c, String uri) {
+        lastListTruncated = false;
         if (!listable(uri)) return new ArrayList<>();
         ensureDiscovery(c);
         LibVLC l = lib(c);
@@ -332,6 +364,8 @@ final class DlnaClient {
         final List<MediaItem> out = Collections.synchronizedList(new ArrayList<>());
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicBoolean parsed = new AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicLong lastItemAt =
+                new java.util.concurrent.atomic.AtomicLong(0);
         final Handler main = new Handler(Looper.getMainLooper());
         Media media = null;
         MediaList subs = null;
@@ -341,7 +375,11 @@ final class DlnaClient {
             subs.setEventListener(ev -> {
                 if (ev == null) return;
                 if (ev.type == MediaList.Event.ItemAdded && ev.media != null) {
-                    if (out.size() >= MAX_LIST_ENTRIES) return;
+                    lastItemAt.set(System.currentTimeMillis());
+                    if (out.size() >= MAX_LIST_ENTRIES) {
+                        lastListTruncated = true;
+                        return;
+                    }
                     MediaItem e = toEntry(ev.media);
                     if (e != null) out.add(e);
                 } else if (ev.type == MediaList.Event.EndReached) {
@@ -351,12 +389,24 @@ final class DlnaClient {
             media.setEventListener(ev -> {
                 if (ev != null && ev.type == IMedia.Event.ParsedChanged) {
                     parsed.set(true);
-                    main.postDelayed(done::countDown, PARSED_GRACE_MS);
+                    final long parsedAt = System.currentTimeMillis();
+                    main.postDelayed(new Runnable() {
+                        @Override public void run() {
+                            long now = System.currentTimeMillis();
+                            if (now - lastItemAt.get() < PARSED_GRACE_MS
+                                    && now - parsedAt < 10_000) {
+                                main.postDelayed(this, 400);
+                                return;
+                            }
+                            done.countDown();
+                        }
+                    }, PARSED_GRACE_MS);
                 }
             });
             if (!media.parseAsync(IMedia.Parse.ParseNetwork, (int) LIST_TIMEOUT_MS)) return new ArrayList<>();
             boolean finished = done.await(LIST_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             if (!finished && out.isEmpty()) return new ArrayList<>();
+            if (!finished) lastListTruncated = true; // C6 partial
             List<MediaItem> result = new ArrayList<>();
             for (MediaItem e : out) {
                 if (e.isDirectory || e.isVideo() || e.isAudio()) result.add(e);

@@ -181,7 +181,23 @@ abstract class PlayerControlsChunk extends PlayerTrackMatchChunk {
                 returnPositionMs = -1;
                 clearReturnFrame();
                 player.pause();
+                setKeepScreenOnForPlayback(false);
+                abandonAudioFocus();
                 setPlayIcon(false);
+            } else if (sleepExpiredPending) {
+                // B13: timer expired while paused/backgrounded;
+                // this Play press is consumed by it once.
+                sleepExpiredPending = false;
+                userPaused = true;
+                setPlayIcon(false);
+                setKeepScreenOnForPlayback(false);
+                showControls();
+            } else if (!pendingErrorRetry
+                    && !requestAudioFocusForPlayback()) {
+                userPaused = true;
+                setPlayIcon(false);
+                setKeepScreenOnForPlayback(false);
+                showControls();
             } else if (pendingErrorRetry) {
                 // Errored while backgrounded: this Play press is the
                 // retry trigger (startPlayback clears the state).
@@ -214,6 +230,7 @@ abstract class PlayerControlsChunk extends PlayerTrackMatchChunk {
                     reassertAudioTrackIfDeselected();
                 }
                 player.play();
+                setKeepScreenOnForPlayback(true);
                 setPlayIcon(true);
             }
             // 6.0.0 polish: small play/pause pulse (scale only).

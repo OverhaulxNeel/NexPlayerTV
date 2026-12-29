@@ -197,6 +197,10 @@ abstract class TvAudioQueueChunk extends TvAudioEngineChunk {
         }
         player.setMedia(media);
         media.release();
+        if (!requestAudioFocus()) {
+            setPlayIcon(false);
+            return;
+        }
         player.play();
         setPlayIcon(true);
         TvAudioMetadata.parseAsync(getApplicationContext(), libVLC, playUri, gen,
@@ -244,8 +248,12 @@ abstract class TvAudioQueueChunk extends TvAudioEngineChunk {
     public void togglePlayPause() {
         if (player == null) return;
         try {
-            if (player.isPlaying()) player.pause();
-            else player.play();
+            if (player.isPlaying()) {
+                player.pause();
+                abandonAudioFocus();
+            } else if (requestAudioFocus()) {
+                player.play();
+            }
         } catch (Exception ignored) {}
         setPlayIcon(isPlaying());
     }
@@ -260,12 +268,17 @@ abstract class TvAudioQueueChunk extends TvAudioEngineChunk {
         if (player != null) {
             try { player.stop(); } catch (Exception ignored) {}
         }
+        abandonAudioFocus();
         setPlayIcon(false);
     }
 
     public void seekTo(long ms) {
         if (player == null) return;
-        try { player.setTime(ms); } catch (Exception ignored) {}
+        // B18: clamp both ends.
+        long len = getLength();
+        long t = Math.max(0, ms);
+        if (len > 0) t = Math.min(t, Math.max(0, len - 500));
+        try { player.setTime(t); } catch (Exception ignored) {}
     }
 
     // ------------------------------------------------------------ engine

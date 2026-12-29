@@ -82,9 +82,8 @@ public class TvAudioPlayerActivity extends TvAudioQueueChunk {
         // back to sleep. The window flag (not a wake lock — a wake
         // lock would outlive the screen and is exactly the
         // background-play mechanism that is out for TV).
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        View root = findViewById(R.id.audioRoot);
-        if (root != null) root.setKeepScreenOn(true);
+        // B12: keep-screen follows playing state (setPlayIcon),
+        // not merely page-open.
 
         prefs = new Prefs(this);
         history = new HistoryStore(this);
@@ -211,7 +210,24 @@ public class TvAudioPlayerActivity extends TvAudioQueueChunk {
         super.onBackPressed();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        if (!noisyRegistered) {
+            try {
+                androidx.core.content.ContextCompat.registerReceiver(this,
+                        noisyReceiver, new android.content.IntentFilter(
+                        android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                        androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
+                noisyRegistered = true;
+            } catch (Exception ignored) {}
+        }
+    }
+
     @Override protected void onPause() {
+        if (noisyRegistered) {
+            try { unregisterReceiver(noisyReceiver); } catch (Exception ignored) {}
+            noisyRegistered = false;
+        }
         super.onPause();
         // TV rule: leaving the page any other way (Home, recents)
         // must silence the audio at once — there is no background

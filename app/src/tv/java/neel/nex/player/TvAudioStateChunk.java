@@ -157,6 +157,109 @@ abstract class TvAudioStateChunk extends AppCompatActivity {
     protected TvAudioSleep sleepTimer;
 
     protected boolean seekedToResume = false;
+    // B3: audio focus honoured, duck restored, noisy pause.
+    protected android.media.AudioManager audioManager = null;
+    protected android.media.AudioFocusRequest audioFocusRequest = null;
+    protected boolean audioFocusHeld = false;
+    protected boolean audioDucked = false;
+    protected boolean noisyRegistered = false;
+    protected final android.media.AudioManager.OnAudioFocusChangeListener
+            audioFocusListener = change -> {
+                if (change == android.media.AudioManager.AUDIOFOCUS_GAIN) {
+                    if (audioDucked) {
+                        audioDucked = false;
+                        if (player != null) {
+                            try { player.setVolume(100); } catch (Exception ignored) {}
+                        }
+                    }
+                } else if (change == android.media.AudioManager
+                        .AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                    audioDucked = true;
+                    if (player != null) {
+                        try { player.setVolume(30); } catch (Exception ignored) {}
+                    }
+                } else if (change == android.media.AudioManager.AUDIOFOCUS_LOSS
+                        || change == android.media.AudioManager
+                                .AUDIOFOCUS_LOSS_TRANSIENT) {
+                    if (change == android.media.AudioManager.AUDIOFOCUS_LOSS) {
+                        audioFocusHeld = false;
+                        audioFocusRequest = null;
+                    }
+                    audioDucked = false;
+                    pauseForInterruption();
+                }
+            };
+    protected final android.content.BroadcastReceiver noisyReceiver =
+            new android.content.BroadcastReceiver() {
+                @Override public void onReceive(android.content.Context c,
+                                                android.content.Intent i) {
+                    if (android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY
+                            .equals(i.getAction())) pauseForInterruption();
+                }
+            };
+    protected void pauseForInterruption() {
+        try {
+            if (player != null && player.isPlaying()) {
+                savePosition();
+                player.pause();
+                setPlayIcon(false);
+            }
+        } catch (Exception ignored) {}
+    }
+    protected boolean requestAudioFocus() {
+        try {
+            if (audioManager == null) {
+                audioManager = (android.media.AudioManager)
+                        getSystemService(android.content.Context.AUDIO_SERVICE);
+            }
+            if (audioManager == null || audioFocusHeld) return true;
+            int result;
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                android.media.AudioFocusRequest req =
+                        new android.media.AudioFocusRequest.Builder(
+                                android.media.AudioManager.AUDIOFOCUS_GAIN)
+                                .setAudioAttributes(
+                                        new android.media.AudioAttributes.Builder()
+                                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                                        .build())
+                                .setOnAudioFocusChangeListener(audioFocusListener, handler)
+                                .setWillPauseWhenDucked(false)
+                                .build();
+                result = audioManager.requestAudioFocus(req);
+                if (result == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                    audioFocusRequest = req;
+                }
+            } else {
+                result = audioManager.requestAudioFocus(audioFocusListener,
+                        android.media.AudioManager.STREAM_MUSIC,
+                        android.media.AudioManager.AUDIOFOCUS_GAIN);
+            }
+            audioFocusHeld = result
+                    == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+            return audioFocusHeld;
+        } catch (Exception ignored) { return true; }
+    }
+    protected void abandonAudioFocus() {
+        try {
+            if (audioManager != null && audioFocusHeld) {
+                if (android.os.Build.VERSION.SDK_INT >= 26
+                        && audioFocusRequest != null) {
+                    audioManager.abandonAudioFocusRequest(audioFocusRequest);
+                } else {
+                    audioManager.abandonAudioFocus(audioFocusListener);
+                }
+            }
+        } catch (Exception ignored) {}
+        audioFocusHeld = false;
+        audioFocusRequest = null;
+        if (audioDucked) {
+            audioDucked = false;
+            if (player != null) {
+                try { player.setVolume(100); } catch (Exception ignored) {}
+            }
+        }
+    }
 
     protected ImageView cover;
     protected TextView tvTitle, tvArtist, tvAlbum, tvTimeCurrent, tvTimeTotal, tvTrackIndex;

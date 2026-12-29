@@ -260,19 +260,27 @@ abstract class PlayerTrackMatchChunk extends PlayerTracksChunk {
         if (tracks == null || name == null) return -1;
         String want = name.trim().toLowerCase(java.util.Locale.US);
         if (want.isEmpty()) return -1;
+        int found = -1;
         for (MediaPlayer.TrackDescription t : tracks) {
             if (t == null || t.name == null) continue;
-            if (t.name.trim().toLowerCase(java.util.Locale.US).equals(want)) return t.id;
+            if (t.name.trim().toLowerCase(java.util.Locale.US).equals(want)) {
+                // B11: duplicate names are indistinguishable by
+                // name memory; refuse (-2) over wrong pick.
+                if (found != -1 && found != t.id) return -2;
+                found = t.id;
+            }
         }
+        if (found != -1) return found;
         String wantCore = trackNameCore(want);
         if (wantCore.isEmpty() || wantCore.equals(want)) return -1;
         for (MediaPlayer.TrackDescription t : tracks) {
             if (t == null || t.name == null) continue;
             if (trackNameCore(t.name.trim().toLowerCase(java.util.Locale.US)).equals(wantCore)) {
-                return t.id;
+                if (found != -1 && found != t.id) return -2;
+                found = t.id;
             }
         }
-        return -1;
+        return found;
     }
 
     /** "track 2 - [korean]" -> "[korean]"; anything else unchanged. */

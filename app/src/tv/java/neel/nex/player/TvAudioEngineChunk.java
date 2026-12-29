@@ -269,6 +269,18 @@ abstract class TvAudioEngineChunk extends TvAudioStateChunk {
     }
 
     protected void setPlayIcon(boolean playing) {
+        // B12: keep screen on only while actually playing.
+        try {
+            if (playing) {
+                getWindow().addFlags(android.view.WindowManager
+                        .LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                getWindow().clearFlags(android.view.WindowManager
+                        .LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+            android.view.View root = findViewById(R.id.audioRoot);
+            if (root != null) root.setKeepScreenOn(playing);
+        } catch (Exception ignored) {}
         if (btnPlayPause != null) {
             btnPlayPause.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
             btnPlayPause.setContentDescription(playing ? "Pause" : "Play");

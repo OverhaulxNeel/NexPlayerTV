@@ -234,6 +234,27 @@ abstract class PlayerPanelChunk extends PlayerLockChunk {
         col.addView(none);
     }
 
+    private boolean hasRealTrack(
+            org.videolan.libvlc.MediaPlayer.TrackDescription[] tracks) {
+        if (tracks == null) return false;
+        for (org.videolan.libvlc.MediaPlayer.TrackDescription t : tracks) {
+            if (t != null && t.id != -1) return true;
+        }
+        return false;
+    }
+
+    private boolean duplicateTrackName(
+            org.videolan.libvlc.MediaPlayer.TrackDescription[] tracks,
+            String name) {
+        if (tracks == null || name == null) return false;
+        int n = 0;
+        for (org.videolan.libvlc.MediaPlayer.TrackDescription t : tracks) {
+            if (t != null && t.name != null
+                    && t.name.trim().equalsIgnoreCase(name.trim())) n++;
+        }
+        return n > 1;
+    }
+
     protected void pickAudio(int id) {
         if (player == null) return;
         // Capture the picked track's name BEFORE switching, so the
@@ -248,8 +269,13 @@ abstract class PlayerPanelChunk extends PlayerLockChunk {
         // v4.0.2: remember for the file; v4.0.3: and for the folder
         // (the folder write is what carries the pick to the next
         // episodes — mirror of pickSub).
-        saveFileAudioPick(id, name);
-        saveFolderAudioPick(id, name);
+        // B10 early Off / B11 duplicate name: apply now, do not
+        // remember an ambiguous/absent choice forever.
+        if ((id != -1 || hasRealTrack(player.getAudioTracks()))
+                && !duplicateTrackName(player.getAudioTracks(), name)) {
+            saveFileAudioPick(id, name);
+            saveFolderAudioPick(id, name);
+        }
         pokeControls();
     }
 
@@ -260,8 +286,11 @@ abstract class PlayerPanelChunk extends PlayerLockChunk {
         invalidateAspectApply(); // dedupe must not skip re-send
         applyAspectLayout(); // track switch can reset placement
         // v1.3: remember for the folder; v4.0.2: and for the file.
-        saveFolderSubtitlePick(id, name);
-        saveFileSubPick(id, name);
+        if ((id != -1 || hasRealTrack(player.getSpuTracks()))
+                && !duplicateTrackName(player.getSpuTracks(), name)) {
+            saveFolderSubtitlePick(id, name);
+            saveFileSubPick(id, name);
+        }
         pokeControls();
     }
 

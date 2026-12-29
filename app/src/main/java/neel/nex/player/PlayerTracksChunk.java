@@ -117,6 +117,32 @@ abstract class PlayerTracksChunk extends PlayerLayoutChunk {
     protected abstract String rememberedSubPref();
     protected void applyPreferredTracks() {
         if (player == null) return;
+        // B10: bounded retry while tracks/slaves do not exist yet.
+        try {
+            boolean needAudio = rememberedAudioPref() != null
+                    && !TrackPrefs.VALUE_OFF.equals(rememberedAudioPref())
+                    && (player.getAudioTracks() == null
+                        || player.getAudioTracks().length == 0);
+            boolean needSub = ((rememberedSubPref() != null
+                    && !TrackPrefs.VALUE_OFF.equals(rememberedSubPref()))
+                    || hasExternalSubtitles())
+                    && (player.getSpuTracks() == null
+                        || player.getSpuTracks().length == 0);
+            if ((needAudio || needSub) && prefTrackAttempts < 12) {
+                prefTrackAttempts++;
+                final org.videolan.libvlc.MediaPlayer p = player;
+                handler.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        if (player == p && !prefTracksApplied
+                                && !backgrounded && !isFinishing()
+                                && !isDestroyed()) {
+                            applyPreferredTracks();
+                        }
+                    }
+                }, 500);
+                return;
+            }
+        } catch (Exception ignored) {}
         prefTracksApplied = true;
         try {
             if (!applyFileAudioPref() && !applyFolderAudioPref()) {

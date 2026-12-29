@@ -527,14 +527,17 @@ abstract class PlayerDialogsChunk extends PlayerControlsChunk {
                     @Override public void onClick(DialogInterface d, int which) {
                         if (sleepRunnable != null) handler.removeCallbacks(sleepRunnable);
                         sleepRunnable = null;
+                        sleepExpiredPending = false;
                         // 4.1: the tools row shows the timer while it's set.
                         if (btnSleep != null) btnSleep.setText(which < minutes.length ? getString(R.string.player_minutes_short, minutes[which]) : "");
                         if (which < minutes.length) {
                             final int mins = minutes[which];
                             sleepRunnable = new Runnable() {
                                 @Override public void run() {
+                                    sleepRunnable = null;
                                     if (seekPreview) cancelSeekPreview(true);
-                                    if (player != null && player.isPlaying()) {
+                                    if (player != null && player.isPlaying()
+                                            && !seekPreview) {
                                         userPaused = true;
                                         // Firing while backgrounded must
                                         // not clear the return state.
@@ -544,10 +547,16 @@ abstract class PlayerDialogsChunk extends PlayerControlsChunk {
                                             clearReturnFrame();
                                         }
                                         try { player.pause(); } catch (Exception ignored) {}
+                                        setKeepScreenOnForPlayback(false);
+                                        abandonAudioFocus();
                                         savePosition();
+                                    } else {
+                                        // B13: expired paused/backgrounded
+                                        // — next Play consumed once.
+                                        sleepExpiredPending = true;
                                     }
                                     if (btnSleep != null) btnSleep.setText("");
-                                    showControls();
+                                    if (!backgrounded) showControls();
                                 }
                             };
                             handler.postDelayed(sleepRunnable, mins * 60L * 1000L);

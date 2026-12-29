@@ -338,6 +338,18 @@ abstract class PlayerReturnChunk extends PlayerPanelChunk {
     // Continue watching card. Background saving (resume, last
     // played, up next, watched) always happens, toggle or not.
     protected boolean finalSaveDone = false;
+    // B9: generation guard — a captured autosave never
+    // overwrites a later (finishing) save.
+    protected final Object saveLock = new Object();
+    protected long saveGeneration = 0;
+    protected long currentSavePositionMs() {
+        if (pendingSeekTarget >= 0) return pendingSeekTarget;
+        if (pausedSeekTarget >= 0 && (seekPreview || userPaused
+                || backgroundPaused)) return pausedSeekTarget;
+        if (backgroundPaused && returnPositionMs >= 0) return returnPositionMs;
+        try { return player == null ? -1 : player.getTime(); }
+        catch (Exception ignored) { return -1; }
+    }
 
     /** 30 s autosave off main (phone 7.0.0): history JSON +
      *  prefs on main caused a periodic playback hitch.
@@ -348,14 +360,19 @@ abstract class PlayerReturnChunk extends PlayerPanelChunk {
     protected void savePositionAsync() {
         if (player == null || historyKey == null || history == null) return;
         try {
-            final long t = (backgroundPaused && returnPositionMs >= 0)
-                    ? returnPositionMs : player.getTime();
+            final long t = currentSavePositionMs();
+            if (t < 0) return;
             final long len = player.getLength();
             final String key = historyKey;
             final HistoryStore h = history;
+            final long gen;
+            synchronized (saveLock) { gen = saveGeneration; }
             new Thread(() -> {
-                try { h.savePosition(key, t, len); }
-                catch (Exception ignored) {}
+                synchronized (saveLock) {
+                    if (gen != saveGeneration) return;
+                    try { h.savePosition(key, t, len); }
+                    catch (Exception ignored) {}
+                }
             }, "nex-autosave").start();
         } catch (Exception ignored) {}
     }
@@ -363,9 +380,12 @@ abstract class PlayerReturnChunk extends PlayerPanelChunk {
     protected void savePosition() {
         if (player != null && historyKey != null) {
             try {
-                long t = (backgroundPaused && returnPositionMs >= 0)
-                        ? returnPositionMs : player.getTime();
-                history.savePosition(historyKey, t, player.getLength());
+                long t = currentSavePositionMs();
+                if (t < 0) return;
+                synchronized (saveLock) {
+                    saveGeneration++;
+                    history.savePosition(historyKey, t, player.getLength());
+                }
                 if (isFinishing()) {
                     finalSaveDone = true;
                     history.flush();

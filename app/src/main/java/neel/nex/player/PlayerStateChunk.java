@@ -224,6 +224,154 @@ abstract class PlayerStateChunk extends AppCompatActivity {
     protected boolean smbRetryDone = false;
     /** Preferred audio/subtitle tracks applied once per playback. */
     protected boolean prefTracksApplied = false;
+    protected int prefTrackAttempts = 0;
+    protected int refreshMatchAttempts = 0;
+    protected boolean sleepExpiredPending = false;
+    protected abstract void setPlayIcon(boolean playing);
+    protected abstract void showControls();
+    protected abstract void clearPreferredDisplayMode();
+    protected abstract void matchRefreshRate();
+
+    // B1/B3/B12: audio focus (honoured result, duck restored),
+    // becoming-noisy pause, keep-screen only while playing.
+    protected android.media.AudioManager audioManager = null;
+    protected android.media.AudioFocusRequest audioFocusRequest = null;
+    protected boolean audioFocusHeld = false;
+    protected boolean audioDucked = false;
+    protected boolean noisyReceiverRegistered = false;
+    protected final android.media.AudioManager.OnAudioFocusChangeListener
+            audioFocusListener =
+            new android.media.AudioManager.OnAudioFocusChangeListener() {
+                @Override public void onAudioFocusChange(int change) {
+                    if (change == android.media.AudioManager.AUDIOFOCUS_GAIN) {
+                        if (audioDucked) {
+                            audioDucked = false;
+                            if (player != null && !startupMuted && !seekPreview) {
+                                try { player.setVolume(100); } catch (Exception ignored) {}
+                            }
+                        }
+                    } else if (change == android.media.AudioManager
+                            .AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                        audioDucked = true;
+                        if (player != null && !startupMuted && !seekPreview) {
+                            try { player.setVolume(30); } catch (Exception ignored) {}
+                        }
+                    } else if (change == android.media.AudioManager.AUDIOFOCUS_LOSS
+                            || change == android.media.AudioManager
+                                    .AUDIOFOCUS_LOSS_TRANSIENT) {
+                        if (change == android.media.AudioManager.AUDIOFOCUS_LOSS) {
+                            audioFocusHeld = false;
+                            audioFocusRequest = null;
+                        }
+                        audioDucked = false;
+                        pauseForAudioInterruption();
+                    }
+                }
+            };
+    protected final android.content.BroadcastReceiver noisyReceiver =
+            new android.content.BroadcastReceiver() {
+                @Override public void onReceive(android.content.Context c,
+                                                android.content.Intent i) {
+                    if (android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY
+                            .equals(i.getAction())) {
+                        pauseForAudioInterruption();
+                    }
+                }
+            };
+
+    protected void pauseForAudioInterruption() {
+        try {
+            if (player != null && player.isPlaying() && !seekPreview) {
+                userPaused = true;
+                player.pause();
+                setPlayIcon(false);
+                setKeepScreenOnForPlayback(false);
+                savePosition();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    /** Honour the request result: delayed/failed = do not play
+     *  over the app that owns audio; next manual Play retries. */
+    protected boolean requestAudioFocusForPlayback() {
+        try {
+            if (audioManager == null) {
+                audioManager = (android.media.AudioManager)
+                        getSystemService(android.content.Context.AUDIO_SERVICE);
+            }
+            if (audioManager == null || audioFocusHeld) return true;
+            int result;
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                android.media.AudioFocusRequest req =
+                        new android.media.AudioFocusRequest.Builder(
+                                android.media.AudioManager.AUDIOFOCUS_GAIN)
+                                .setAudioAttributes(
+                                        new android.media.AudioAttributes.Builder()
+                                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                                        .build())
+                                .setOnAudioFocusChangeListener(audioFocusListener, handler)
+                                .setWillPauseWhenDucked(false)
+                                .build();
+                result = audioManager.requestAudioFocus(req);
+                if (result == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                    audioFocusRequest = req;
+                }
+            } else {
+                result = audioManager.requestAudioFocus(audioFocusListener,
+                        android.media.AudioManager.STREAM_MUSIC,
+                        android.media.AudioManager.AUDIOFOCUS_GAIN);
+            }
+            audioFocusHeld = result
+                    == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+            return audioFocusHeld;
+        } catch (Exception ignored) {
+            return true; // focus plumbing must never brick playback
+        }
+    }
+
+    protected void abandonAudioFocus() {
+        try {
+            if (audioManager != null && audioFocusHeld) {
+                if (android.os.Build.VERSION.SDK_INT >= 26
+                        && audioFocusRequest != null) {
+                    audioManager.abandonAudioFocusRequest(audioFocusRequest);
+                } else {
+                    audioManager.abandonAudioFocus(audioFocusListener);
+                }
+            }
+        } catch (Exception ignored) {}
+        audioFocusHeld = false;
+        audioFocusRequest = null;
+        if (audioDucked) {
+            audioDucked = false;
+            if (player != null && !startupMuted && !seekPreview) {
+                try { player.setVolume(100); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    protected void registerNoisyReceiver() {
+        if (noisyReceiverRegistered) return;
+        try {
+            androidx.core.content.ContextCompat.registerReceiver(this,
+                    noisyReceiver, new android.content.IntentFilter(
+                    android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                    androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
+            noisyReceiverRegistered = true;
+        } catch (Exception ignored) {}
+    }
+
+    protected void unregisterNoisyReceiver() {
+        if (!noisyReceiverRegistered) return;
+        try { unregisterReceiver(noisyReceiver); } catch (Exception ignored) {}
+        noisyReceiverRegistered = false;
+    }
+
+    protected void setKeepScreenOnForPlayback(boolean on) {
+        try { if (videoLayout != null) videoLayout.setKeepScreenOn(on); }
+        catch (Exception ignored) {}
+    }
     /** 4.1.3: resume position handed to libVLC as :start-time before
      *  play, kept only so the first Playing event can verify the core
      *  honoured it (fallback seek if playback clearly started at 0).

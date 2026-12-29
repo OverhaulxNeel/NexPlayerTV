@@ -228,7 +228,7 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
                             : e.getMessage()));
             return false;
         }
-        if (videoLayout != null) videoLayout.setKeepScreenOn(true);
+        setKeepScreenOnForPlayback(false); // B12: on only once Playing
         // attachViews(videoLayout, DisplayManager, subtitles, textureView).
         // The 2nd arg is a DisplayManager, NOT a subtitle view — VideoHelper
         // creates its OWN video and subtitle SurfaceViews inside the
@@ -269,6 +269,7 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
                         // 4.1: the paused-seek preview plays for 0.2 s —
                         // keep showing Play, and keep the seek target.
                         if (seekPreview) break;
+                        setKeepScreenOnForPlayback(true);
                         // Playback (re)started while backgrounded, or
                         // after a background pause without the user
                         // pressing Play (track-switch resume, repeat,
@@ -282,6 +283,7 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
                                 catch (Exception ignored) {}
                             }
                             try { player.pause(); } catch (Exception ignored) {}
+                            setKeepScreenOnForPlayback(false);
                             setPlayIcon(false);
                             break;
                         }
@@ -353,6 +355,7 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
                         restoreStartupVolume();
                         break;
                     case MediaPlayer.Event.Paused:
+                        if (!seekPreview) setKeepScreenOnForPlayback(false);
                         setPlayIcon(false);
                         // v7: libVLC can briefly report Paused right after
                         // an audio/subtitle track change even though the
@@ -372,9 +375,12 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
                         }
                         break;
                     case MediaPlayer.Event.Stopped:
+                        setKeepScreenOnForPlayback(false);
+                        abandonAudioFocus();
                         setPlayIcon(false);
                         break;
                     case MediaPlayer.Event.EndReached:
+                        setKeepScreenOnForPlayback(false);
                         // A paused-seek preview must never finish the
                         // player or trigger repeat-one (seeking to
                         // the last moment used to do both). End the
@@ -426,6 +432,7 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
                         }
                         break;
                     case MediaPlayer.Event.EncounteredError:
+                        setKeepScreenOnForPlayback(false);
                         // v8/v9: one retry with the OTHER SMB mode before
                         // giving up. SMB1 -> SMB2/3 (upward) is always
                         // allowed; SMB2/3 -> SMB1 (downward, unsigned,
@@ -477,6 +484,7 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
                     // TimeChanged/LengthChanged + 500 ms updater
                     // already drive progress.
                     case MediaPlayer.Event.TimeChanged:
+                        if (refreshMatchedPlayer != player) matchRefreshRate();
                     case MediaPlayer.Event.LengthChanged:
                         // Keep the bar/labels honest between updater
                         // ticks (and right after a seek lands).
@@ -611,6 +619,17 @@ abstract class PlayerStartChunk extends PlayerEngineChunk {
                 startupMuted = false;
             }
         }
+        // B8: rebuilt engine keeps the labelled rate.
+        try { player.setRate(playbackRate); } catch (Exception ignored) {}
+        if (!requestAudioFocusForPlayback()) {
+            userPaused = true;
+            setPlayIcon(false);
+            setKeepScreenOnForPlayback(false);
+            forceHidePortraitCover();
+            showControls();
+            return true;
+        }
+        NexPlayerApp.noteRealPlaybackStarting();
         try {
             player.play();
         } catch (Exception e) {

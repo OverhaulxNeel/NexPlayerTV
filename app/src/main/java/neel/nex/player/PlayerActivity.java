@@ -434,6 +434,20 @@ public class PlayerActivity extends PlayerLifecycleChunk {
         setIntent(intent);
         applyIntentExtras(intent);
         prefTracksApplied = false;
+        prefTrackAttempts = 0;
+        refreshMatchedPlayer = null;
+        refreshMatchAttempts = 0;
+        clearPreferredDisplayMode();
+        // B8: per-item state does not carry into the next item.
+        playbackRate = 1.0f;
+        updateSpeedLabel();
+        repeatOne = false;
+        if (sleepRunnable != null) handler.removeCallbacks(sleepRunnable);
+        sleepRunnable = null;
+        sleepExpiredPending = false;
+        if (btnSleep != null) btnSleep.setText("");
+        if (locked) unlock();
+        finalSaveDone = false;
         smbRetryDone = false;
         userPaused = false;
         backgroundPaused = false;

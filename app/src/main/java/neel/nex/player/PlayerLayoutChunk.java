@@ -347,11 +347,22 @@ abstract class PlayerLayoutChunk extends PlayerStartChunk {
      *  per playback, same resolution only, current mode kept
      *  when already a multiple — no gratuitous switch under
      *  direct rendering. */
+    protected void clearPreferredDisplayMode() {
+        try {
+            android.view.WindowManager.LayoutParams lp =
+                    getWindow().getAttributes();
+            if (lp.preferredDisplayModeId != 0) {
+                lp.preferredDisplayModeId = 0;
+                getWindow().setAttributes(lp);
+            }
+        } catch (Exception ignored) {}
+    }
+
     protected void matchRefreshRate() {
         try {
             if (player == null || player.getMedia() == null) return;
             if (refreshMatchedPlayer == player) return;
-            refreshMatchedPlayer = player;
+            if (refreshMatchAttempts >= 40) return; // bounded retry
             org.videolan.libvlc.interfaces.IMedia media = player.getMedia();
             double fps = 0;
             for (int i = 0; i < media.getTrackCount(); i++) {
@@ -364,7 +375,8 @@ abstract class PlayerLayoutChunk extends PlayerStartChunk {
                     break;
                 }
             }
-            if (fps < 10 || fps > 120) return;
+            if (fps < 10 || fps > 120) { refreshMatchAttempts++; return; }
+            refreshMatchedPlayer = player;
             android.view.Display display = getWindowManager().getDefaultDisplay();
             android.view.Display.Mode current = display.getMode();
             android.view.Display.Mode best = null;
@@ -385,8 +397,10 @@ abstract class PlayerLayoutChunk extends PlayerStartChunk {
                     + " best=" + (best == null ? -1
                             : best.getRefreshRate())
                     + "Hz err=" + bestErr);
-            if (PlayerPlaybackGate.refreshModeAlreadyGood(curErr))
+            if (PlayerPlaybackGate.refreshModeAlreadyGood(curErr)) {
+                clearPreferredDisplayMode();
                 return;
+            }
             if (best != null && best.getModeId() != current.getModeId()
                     && bestErr < 0.02) {
                 WindowManager.LayoutParams lp =

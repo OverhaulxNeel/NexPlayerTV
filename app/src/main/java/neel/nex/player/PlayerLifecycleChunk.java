@@ -115,6 +115,7 @@ abstract class PlayerLifecycleChunk extends PlayerReturnChunk {
     protected abstract void applyCutoutMode();
     @Override protected void onResume() {
         super.onResume();
+        registerNoisyReceiver();
         backgrounded = false;
         applySeekStep();
         // v8: re-assert the Settings orientation every time the player
@@ -203,6 +204,8 @@ abstract class PlayerLifecycleChunk extends PlayerReturnChunk {
         // Nothing here may leave audio playing or a timer able to
         // restart playback in the background.
         backgrounded = true;
+        unregisterNoisyReceiver();
+        setKeepScreenOnForPlayback(false);
         resetLockClicks();
         handler.removeCallbacks(updater);
         handler.removeCallbacks(redrawAfterReturn);
@@ -313,6 +316,11 @@ abstract class PlayerLifecycleChunk extends PlayerReturnChunk {
         }
         handler.removeCallbacksAndMessages(null);
         sleepRunnable = null;
+        sleepExpiredPending = false;
+        unregisterNoisyReceiver();
+        abandonAudioFocus();
+        setKeepScreenOnForPlayback(false);
+        clearPreferredDisplayMode();
         if (mediaSession != null) { mediaSession.release(); mediaSession = null; }
         // Teardown off main (phone 7.0.0): native stop/release
         // can block seconds on SMB/EGL teardown (ANR on exit).
