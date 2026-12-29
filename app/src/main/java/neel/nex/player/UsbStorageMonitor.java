@@ -82,8 +82,14 @@ public final class UsbStorageMonitor {
     /** Currently mounted removable volumes, in a stable order. Never null. */
     public static List<UsbVolume> listVolumes(Context ctx) {
         Map<String, UsbVolume> out = new LinkedHashMap<>();
-        // 1. StorageManager volumes (API 24+) — the authoritative list.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        // 1. StorageManager volumes — the authoritative list.
+        // C2 crash gate ONLY (OTG detection/UI unchanged, working
+        // on TV): getDirectory() is API 30+; calling it on API
+        // 24-29 throws NoSuchMethodError, which catch(Exception)
+        // misses and crashes before the /storage fallback. Below
+        // API 30 the /storage scan below is the enumeration, as
+        // it already was the fallback.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
                 StorageManager sm = (StorageManager)
                         ctx.getSystemService(Context.STORAGE_SERVICE);
@@ -102,7 +108,7 @@ public final class UsbStorageMonitor {
                                 new UsbVolume(label, dir.getAbsolutePath(), uuid));
                     }
                 }
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 // Fall through to the /storage scan below.
             }
         }
