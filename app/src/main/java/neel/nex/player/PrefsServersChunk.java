@@ -56,8 +56,9 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (int i = parsed.size() - 1; i >= 0; i--) {
             SavedServer s = parsed.get(i);
-            String key = DataWipe.normalizeHost(s.host);
-            if (!key.isEmpty() && !seen.add(key)) continue;
+            String key = DataWipe.normalizeHost(s.host) + "\n" + s.user;
+            if (!DataWipe.normalizeHost(s.host).isEmpty()
+                    && !seen.add(key)) continue;
             out.add(0, new SavedServer(s.host, s.share, s.user,
                     SecretStore.reveal(s.pass)));
         }
@@ -106,6 +107,17 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
         synchronized (SERVERS_LOCK) { saveServerLocked(host, share, user, pass); }
     }
 
+    /** A25: sealed-store save off the main thread (parse + Keystore
+     *  seal + write). Fire-and-forget; SERVERS_LOCK serialises it
+     *  against forget/removal, and saveServer's own guards
+     *  (guest/forgotten) still apply at execution time. */
+    public void saveServerAsync(final String host, final String share,
+                                final String user, final String pass) {
+        new Thread(new Runnable() {
+            @Override public void run() { saveServer(host, share, user, pass); }
+        }, "nex-save-server").start();
+    }
+
     private void saveServerLocked(String host, String share, String user, String pass) {
         if (host == null || host.isEmpty()) return;
         // Guest saves nothing — and must not delete a saved login
@@ -137,7 +149,11 @@ abstract class PrefsServersChunk extends PrefsFavoritesChunk {
         }
         List<SavedServer> kept = new ArrayList<>();
         for (SavedServer s : existing) {
-            if (!sameSavedHost(s.host, host)) kept.add(s);
+            // A30: identity is host+user — saving a different
+            // user on the same host must not silently overwrite
+            // the previous user's saved login.
+            if (!(sameSavedHost(s.host, host)
+                    && s.user.equals(user))) kept.add(s);
         }
         if (adding && SessionLogins.sessionOnly(host)) {
             // 6.0.0 port (phone 5.3): "Remember password" unticked:

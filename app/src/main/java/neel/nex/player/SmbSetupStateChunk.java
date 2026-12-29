@@ -44,7 +44,7 @@ abstract class SmbSetupStateChunk extends ThemedActivity {
     protected String pendingPass = "";
     /** 4.5.0: scan generation — forgetting a server bumps it, so
      *  a scan still in flight cannot re-cache the forgotten host. */
-    protected int listingGen = 0;
+    protected volatile int listingGen = 0;
     /** 4.5.0: DataWipe generation when the pending login was
      *  obtained (see BrowserActivity.credGen). */
     protected long credGen = DataWipe.generation();

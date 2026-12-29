@@ -246,10 +246,18 @@ abstract class SmbNamesChunk extends SmbScanChunk {
             final CountDownLatch done = new CountDownLatch(1);
             final java.util.concurrent.atomic.AtomicInteger resolves =
                     new java.util.concurrent.atomic.AtomicInteger();
+            // A19: services reported lost; a resolve landing after
+            // the loss must not resurrect a ghost server.
+            final java.util.Set<String> lost =
+                    java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+            final java.util.concurrent.atomic.AtomicBoolean startFailed =
+                    new java.util.concurrent.atomic.AtomicBoolean();
             final NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
                 @Override public void onDiscoveryStarted(String t) {}
                 @Override public void onDiscoveryStopped(String t) { done.countDown(); }
-                @Override public void onStartDiscoveryFailed(String t, int e) { done.countDown(); }
+                @Override public void onStartDiscoveryFailed(String t, int e) {
+                    startFailed.set(true); done.countDown();
+                }
                 @Override public void onStopDiscoveryFailed(String t, int e) { done.countDown(); }
                 @Override public void onServiceFound(NsdServiceInfo service) {
                     if (resolves.incrementAndGet() > 64) return;
@@ -264,6 +272,7 @@ abstract class SmbNamesChunk extends SmbScanChunk {
                                     // claims, not proof — only
                                     // private addresses list.
                                     if (ip != null && found.size() < 512
+                                            && !lost.contains(s.getServiceName())
                                             && NetworkGuard.isPrivateLiteral(ip))
                                         found.put(ip, new SmbServer(name != null ? name : ip, ip));
                                 }
@@ -271,10 +280,35 @@ abstract class SmbNamesChunk extends SmbScanChunk {
                         }
                     }); } catch (Exception e) { NexLog.survived("start mDNS resolve", e); }
                 }
-                @Override public void onServiceLost(NsdServiceInfo service) {}
+                @Override public void onServiceLost(NsdServiceInfo service) {
+                    try {
+                        if (lost.size() < 512) lost.add(service.getServiceName());
+                        // Drop an already-listed ghost of this service.
+                        String n = sanitizeHostName(service.getServiceName());
+                        synchronized (found) {
+                            java.util.Iterator<Map.Entry<String, SmbServer>> it =
+                                    found.entrySet().iterator();
+                            while (it.hasNext()) {
+                                SmbServer sv = it.next().getValue();
+                                if (n != null && n.equals(sv.name)) it.remove();
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
             };
             nsd.discoverServices("_smb._tcp", NsdManager.PROTOCOL_DNS_SD, listener);
             try { done.await(4, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+            if (startFailed.get()) {
+                // A19: one bounded retry — a transient NSD start
+                // failure used to silently empty mDNS for this scan.
+                try { nsd.stopServiceDiscovery(listener); } catch (Exception ignored) {}
+                startFailed.set(false);
+                try {
+                    nsd.discoverServices("_smb._tcp",
+                            NsdManager.PROTOCOL_DNS_SD, listener);
+                    Thread.sleep(1500);
+                } catch (Exception ignored) {}
+            }
             try { nsd.stopServiceDiscovery(listener); } catch (Exception ignored) {}
             // v3: resolve callbacks are async — stopping discovery does
             // not wait for them. Give pending resolves a moment to land

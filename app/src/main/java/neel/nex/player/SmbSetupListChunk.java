@@ -139,7 +139,7 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
      *  entry. No login/history exists to wipe; a scan that finds
      *  it live again will list it again. */
     protected void removeDiscoveredServer(final SmbClient.SmbServer server) {
-        listingGen++; // in-flight scan must not resurrect/cache it
+        synchronized (this) { listingGen++; } // scan must not resurrect/cache it
         stopScanFeedback();
         SmbClient.removeCachedServer(this, server);
         String normalized = DataWipe.normalizeHost(server.address);
@@ -165,7 +165,7 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
      *  rediscover the server live — that is discovery, not
      *  cached data — but tapping it asks for a login fresh. */
     protected void forgetServer(final SmbClient.SmbServer server) {
-        listingGen++;
+        synchronized (this) { listingGen++; }
         stopScanFeedback();
         final String host = server.address;
         // Instant: the saved login is gone from Prefs before this
@@ -321,8 +321,10 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
         if (authoritative) {
             // 4.5.0: a forget during the sweep must not let
             // this stale scan re-cache the forgotten host.
-            if (gen == listingGen) {
-                SmbClient.cacheServers(selfSmbSetupActivity(), live);
+            synchronized (this) {
+                if (gen == listingGen) {
+                    SmbClient.cacheServers(selfSmbSetupActivity(), live);
+                }
             }
             found = SmbClient.mergeLiveAndSaved(live, saved);
         } else {
@@ -334,11 +336,29 @@ abstract class SmbSetupListChunk extends SmbSetupStateChunk {
                 }
                 if (!known) found.add(q);
             }
-            if (gen == listingGen) {
-                // No stamp refresh: this merge was not proven
-                // by a complete scan, so remembered servers
-                // still expire on schedule.
-                SmbClient.cacheServers(selfSmbSetupActivity(), found, false);
+            // C20: cache discovered rows only — saved hosts in
+            // the merged display list must not crowd the cap-10
+            // discovery cache (they are shown from Prefs anyway).
+            java.util.List<SmbClient.SmbServer> cacheable =
+                    new java.util.ArrayList<>();
+            for (SmbClient.SmbServer f : found) {
+                boolean isSaved = false;
+                for (String h : saved) {
+                    if (DataWipe.normalizeHost(h).equals(
+                            DataWipe.normalizeHost(f.address))) {
+                        isSaved = true; break;
+                    }
+                }
+                if (!isSaved) cacheable.add(f);
+            }
+            synchronized (this) {
+                if (gen == listingGen) {
+                    // No stamp refresh: this merge was not proven
+                    // by a complete scan, so remembered servers
+                    // still expire on schedule.
+                    SmbClient.cacheServers(
+                            selfSmbSetupActivity(), cacheable, false);
+                }
             }
         }
         runOnUiThread(new Runnable() {

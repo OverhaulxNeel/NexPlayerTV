@@ -301,6 +301,8 @@ abstract class VlcSmbBrowseChunk extends VlcSmbStateChunk {
                 Collections.synchronizedList(new ArrayList<MediaItem>());
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicBoolean anyActivity = new AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicLong lastItemAtMs =
+                new java.util.concurrent.atomic.AtomicLong(0);
         final AtomicBoolean ended = new AtomicBoolean(false);
         final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -328,6 +330,7 @@ abstract class VlcSmbBrowseChunk extends VlcSmbStateChunk {
                     if (event == null) return;
                     if (event.type == MediaList.Event.ItemAdded && event.media != null) {
                         anyActivity.set(true);
+                        lastItemAtMs.set(System.currentTimeMillis());
                         try {
                             IMedia m = event.media;
                             Uri u = m.getUri();
@@ -375,8 +378,24 @@ abstract class VlcSmbBrowseChunk extends VlcSmbStateChunk {
                 @Override public void onEvent(IMedia.Event event) {
                     if (event != null && event.type == IMedia.Event.ParsedChanged) {
                         anyActivity.set(true);
+                        // C6: ParsedChanged grace must be a QUIET
+                        // period — items still streaming in extend
+                        // it (bounded), instead of ending early
+                        // mid-listing. EndReached still wins.
+                        final long parsedAt = System.currentTimeMillis();
                         mainHandler.postDelayed(new Runnable() {
                             @Override public void run() {
+                                if (ended.get()) return;
+                                long now = System.currentTimeMillis();
+                                if (now - lastItemAtMs.get() < PARSED_GRACE_MS
+                                        && now - parsedAt < 10_000) {
+                                    mainHandler.postDelayed(this, 400);
+                                    return;
+                                }
+                                if (now - parsedAt >= 10_000
+                                        && now - lastItemAtMs.get() < PARSED_GRACE_MS) {
+                                    lastTruncated = true;
+                                }
                                 if (ended.compareAndSet(false, true)) done.countDown();
                             }
                         }, PARSED_GRACE_MS);
@@ -402,6 +421,12 @@ abstract class VlcSmbBrowseChunk extends VlcSmbStateChunk {
                 lastError = "No answer from " + VlcSmb.hostOf(uri)
                         + " — check the server is on and on the same Wi-Fi.";
                 return null;
+            }
+            if (!finished) {
+                // C6: watchdog expiry with items is a PARTIAL
+                // listing — flag it truncated so the UI says so
+                // instead of presenting it as complete.
+                lastTruncated = true;
             }
             return new ArrayList<>(collected);
         } catch (Throwable t) {

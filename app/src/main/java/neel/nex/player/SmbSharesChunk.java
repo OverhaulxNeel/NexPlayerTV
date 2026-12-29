@@ -140,7 +140,9 @@ abstract class SmbSharesChunk extends SmbNamesChunk {
                             + NetworkGuard.encodeSegment(savedShare) + "/", user, pass)
                     : null;
             noteBrowse();
-            if (direct != null && !direct.isEmpty()
+            // C7: a completed browse (non-null) with zero items
+            // is a genuinely EMPTY share, not a failure.
+            if (direct != null
                     && !VlcSmb.diagnosisIsAuthFailure(VlcSmb.lastNativeDiagnosis())) {
                 diagAppend(diag, "direct " + savedShare + ": OK (" + direct.size() + " items)");
                 List<String> one = new ArrayList<>();

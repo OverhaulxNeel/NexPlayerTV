@@ -317,7 +317,9 @@ abstract class SmbScanChunk extends SmbStateChunk {
         for (String name : listServers()) {
             if (++netbiosSeen > 64) break;
             boolean known = false;
-            for (SmbServer s : found.values()) {
+            java.util.List<SmbServer> snapshot;
+            synchronized (found) { snapshot = new ArrayList<>(found.values()); }
+            for (SmbServer s : snapshot) {
                 if (s.name.equalsIgnoreCase(name)) { known = true; break; }
             }
             if (!known) {
@@ -335,7 +337,8 @@ abstract class SmbScanChunk extends SmbStateChunk {
             }
         }
 
-        List<SmbServer> out = new ArrayList<>(found.values());
+        List<SmbServer> out;
+        synchronized (found) { out = new ArrayList<>(found.values()); }
         final String preferred = new Prefs(ctx).preferredServer();
         Collections.sort(out, new Comparator<SmbServer>() {
             @Override public int compare(SmbServer a, SmbServer b) {
@@ -528,8 +531,12 @@ abstract class SmbScanChunk extends SmbStateChunk {
                     new DataWipe.KeyMatcher() {
                         @Override public boolean matches(String key) {
                             String k = DataWipe.normalizeHost(key);
-                            return !k.isEmpty()
-                                    && (k.equals(addr) || k.equals(name));
+                            // C20: address identity only; a name
+                            // match alone could remove a distinct
+                            // same-named server. Name counts only
+                            // for unresolved rows (address == name).
+                            return !k.isEmpty() && (k.equals(addr)
+                                    || (addr.equals(name) && k.equals(name)));
                         }
                     });
         } catch (Exception ignored) {}
@@ -576,7 +583,8 @@ abstract class SmbScanChunk extends SmbStateChunk {
         for (SmbServer s : cachedServers(ctx)) {
             if (!found.containsKey(s.address)) found.put(s.address, s);
         }
-        List<SmbServer> out = new ArrayList<>(found.values());
+        List<SmbServer> out;
+        synchronized (found) { out = new ArrayList<>(found.values()); }
         final String preferred = new Prefs(ctx).preferredServer();
         Collections.sort(out, new Comparator<SmbServer>() {
             @Override public int compare(SmbServer a, SmbServer b) {
@@ -616,7 +624,18 @@ abstract class SmbScanChunk extends SmbStateChunk {
             // discover and a 254-host sweep would probe the
             // carrier/ISP network.
             if (!DlnaClient.isPrivateV4(full)) return null;
-            // Assume /24 (the home default and almost every home router).
+            // C4: honour the DHCP netmask. Wider than /24: a /24
+            // sweep cannot prove absence, so no authoritative
+            // subnet (discovery still runs via gateway/mDNS/
+            // NetBIOS and merges, never prunes). Narrower than
+            // /24: the /24 slice still contains the whole subnet,
+            // so absence inside it is proven (extra probes are
+            // private-LAN only and simply do not answer).
+            if (d.netmask != 0) {
+                int prefix = Integer.bitCount(d.netmask);
+                if (prefix < 24) return null;
+            }
+            // /24 slice (the home default and almost every home router).
             return (ip & 0xff) + "." + ((ip >> 8) & 0xff) + "." + ((ip >> 16) & 0xff) + ".";
         } catch (Exception ignored) {
             return null;

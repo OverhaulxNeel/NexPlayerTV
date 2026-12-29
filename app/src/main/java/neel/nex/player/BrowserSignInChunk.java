@@ -233,6 +233,13 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
                         // not a folder — "Copy here" stays disabled.
                         if (pickMode) updateCopyHereButton();
                         emptyView.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
+                        if (items.isEmpty() || fUser == null || fUser.isEmpty()) {
+                            // C9: empty or guest listing proves no
+                            // login — the identity arm dies here
+                            // instead of outliving it to a later
+                            // automatic listing.
+                            SecUtil.disarmIdentityRecord(host);
+                        }
                         if (!items.isEmpty()) {
                             // v5: credentials proved good — save them now.
                             // (Guest success saves nothing — saveServer
@@ -240,7 +247,7 @@ abstract class BrowserSignInChunk extends BrowserLoadChunk {
                             guestFirstAttempt = false;
                             if (!fUser.isEmpty()) {
                                 new Prefs(BrowserSignInChunk.this)
-                                        .saveServer(host, "", fUser, fPass);
+                                        .saveServerAsync(host, "", fUser, fPass);
                                 // Record-on-proof: a user-armed
                                 // connect whose listing just
                                 // succeeded WITH a login records
