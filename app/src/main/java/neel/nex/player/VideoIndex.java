@@ -128,6 +128,7 @@ final class VideoIndex {
             int iSize = c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE);
             int iDate = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED);
             while (c.moveToNext()) {
+                if (out.size() >= WALK_MAX_FILES) break; // C13 cap
                 String path = c.getString(iData);
                 if (!isListable(path, rootPrefix)) continue;
                 File f = new File(path);
@@ -162,19 +163,36 @@ final class VideoIndex {
 
     private static List<Entry> walk(File root, boolean showHidden) {
         List<Entry> out = new ArrayList<>();
-        walk(root, out, 0, showHidden);
+        // C13: visited canonical dirs (symlink loops), directory
+        // cap and a time bound, on top of depth/file caps.
+        walk(root, out, 0, showHidden, new java.util.HashSet<String>(),
+                new int[]{0}, System.currentTimeMillis() + 30_000L);
         return out;
     }
 
-    private static void walk(File dir, List<Entry> out, int depth, boolean showHidden) {
+    private static void walk(File dir, List<Entry> out, int depth, boolean showHidden,
+                             java.util.Set<String> visited, int[] dirs,
+                             long deadlineMs) {
         if (dir == null || depth > WALK_MAX_DEPTH || out.size() >= WALK_MAX_FILES) return;
+        if (++dirs[0] > 20_000 || System.currentTimeMillis() > deadlineMs) return;
+        try {
+            if (!visited.add(dir.getCanonicalPath())) return;
+        } catch (Exception e) { return; }
+        // C13: .nomedia honoured when hidden folders are off.
+        if (!showHidden && new File(dir, ".nomedia").exists()) return;
         File[] files = dir.listFiles();
         if (files == null) return;
         for (File f : files) {
             if (out.size() >= WALK_MAX_FILES) return;
             if (!showHidden && f.getName().startsWith(".")) continue;
             if (f.isDirectory()) {
-                walk(f, out, depth + 1, showHidden);
+                // Never follow a symlinked directory.
+                try {
+                    String expected = dir.getCanonicalPath()
+                            + File.separator + f.getName();
+                    if (!f.getCanonicalPath().equals(expected)) continue;
+                } catch (Exception e) { continue; }
+                walk(f, out, depth + 1, showHidden, visited, dirs, deadlineMs);
             } else {
                 MediaItem m = new MediaItem(f.getName(), f.getAbsolutePath(), false, false, f.length());
                 if (m.isVideo()) out.add(new Entry(m, f.lastModified()));

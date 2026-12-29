@@ -165,7 +165,10 @@ abstract class PrefsFavoritesChunk extends PrefsSettingsChunk {
      *  a different title. */
     public boolean isFavoriteUri(String uri) {
         if (uri == null) return false;
-        for (String e : favorites()) if (uri.equals(favoriteUri(e))) return true;
+        // C17: same normalized identity as dedupe (host case/port/
+        // encoding fold), not exact-string.
+        String key = favoriteKey(encodeFavorite("", uri));
+        for (String e : favorites()) if (key.equals(favoriteKey(e))) return true;
         return false;
     }
 
@@ -178,15 +181,17 @@ abstract class PrefsFavoritesChunk extends PrefsSettingsChunk {
         if (uri == null) return;
         List<String> favs = favorites();
         boolean changed = false;
+        String key = favoriteKey(encodeFavorite("", uri));
         for (java.util.Iterator<String> it = favs.iterator(); it.hasNext(); ) {
-            if (uri.equals(favoriteUri(it.next()))) { it.remove(); changed = true; }
+            if (key.equals(favoriteKey(it.next()))) { it.remove(); changed = true; }
         }
         if (changed) setFavorites(favs);
         // Scrub the backup too (also when the entry only exists
         // there): an unpinned favourite must not resurrect.
         scrubFavoritesBak(new DataWipe.KeyMatcher() {
-            @Override public boolean matches(String key) {
-                return uri.equals(key);
+            @Override public boolean matches(String k) {
+                return favoriteKey(encodeFavorite("", uri))
+                        .equals(favoriteKey(encodeFavorite("", k)));
             }
         });
     }

@@ -113,31 +113,60 @@ public class HistoryStore {
      *  finish), instead of relying on apply() alone. */
     public void flush() {
         synchronized (LOCK) {
-            if (cachedRaw == null || cachedRaw.isEmpty()) return;
-            prefs.commitHistoryJson(cachedRaw, prefs.historyJsonBak());
+            // C18: commit the LATEST stored history, never this
+            // instance's possibly-stale cache over a newer save
+            // from another instance.
+            String latest = prefs.historyJson();
+            if (latest == null || latest.isEmpty()) latest = cachedRaw;
+            if (latest == null || latest.isEmpty()) return;
+            prefs.commitHistoryJson(latest, prefs.historyJsonBak());
+            cachedRaw = latest;
+            cachedHistory = null;
         }
     }
 
     /** Drop the oldest entries (by "updated") until the history is
      *  back under the cap. Entries with no timestamp count as
      *  oldest (0) and go first. No-op when under the cap. */
+    private String protectKey;
+
     private void prune(JSONObject all) {
         try {
+            // C23: entry-size caps — a huge key/entry never
+            // inflates every rewrite.
+            java.util.Iterator<String> kit = all.keys();
+            java.util.List<String> drop = new java.util.ArrayList<>();
+            while (kit.hasNext()) {
+                String k = kit.next();
+                JSONObject e = all.optJSONObject(k);
+                if (k.length() > 4096
+                        || (e != null && e.toString().length() > 8192)) {
+                    if (!k.equals(protectKey)) drop.add(k);
+                }
+            }
+            for (String k : drop) all.remove(k);
             int over = all.length() - MAX_ENTRIES;
             if (over <= 0) return;
             java.util.Iterator<String> it = all.keys();
             java.util.ArrayList<String> uris = new java.util.ArrayList<String>();
             while (it.hasNext()) uris.add(it.next());
+            final long now = System.currentTimeMillis();
             java.util.Collections.sort(uris, new java.util.Comparator<String>() {
                 @Override public int compare(String a, String b) {
-                    JSONObject ea = all.optJSONObject(a);
-                    JSONObject eb = all.optJSONObject(b);
-                    long ta = ea == null ? 0 : ea.optLong("updated", 0);
-                    long tb = eb == null ? 0 : eb.optLong("updated", 0);
+                    // C23: future-dated (clock-set-back) entries
+                    // count as oldest, never immortal; the
+                    // just-saved key is exempt below.
+                    long ta = saneUpdated(all.optJSONObject(a), now);
+                    long tb = saneUpdated(all.optJSONObject(b), now);
                     return Long.compare(ta, tb);
                 }
             });
-            for (int i = 0; i < over && i < uris.size(); i++) all.remove(uris.get(i));
+            int removed = 0;
+            for (int i = 0; i < uris.size() && removed < over; i++) {
+                if (uris.get(i).equals(protectKey)) continue;
+                all.remove(uris.get(i));
+                removed++;
+            }
         } catch (Exception ignored) {}
     }
 
@@ -145,6 +174,12 @@ public class HistoryStore {
      *  matching whole-store write — which goes through save(), so
      *  the 1,000-entry cap and the backup-before-overwrite hold
      *  for a rename/move rewrite exactly as for a playback save. */
+    static long saneUpdated(JSONObject e, long now) {
+        if (e == null) return 0;
+        long t = e.optLong("updated", 0);
+        return (t < 0 || t > now + 86_400_000L) ? 0 : t;
+    }
+
     JSONObject loadCopy() {
         synchronized (LOCK) {
             try { return new JSONObject(load().toString()); }
@@ -175,7 +210,7 @@ public class HistoryStore {
     /** Save a playback position. Marks watched if inside the finish tail. */
     public void savePosition(String uri, long positionMs, long durationMs) {
         synchronized (LOCK) {
-        if (uri == null || positionMs < 0) return;
+        if (uri == null || uri.length() > 4096 || positionMs < 0) return;
         if (recordBlocked(uri)) return; // 4.5.2: record nothing at all
         try {
             JSONObject all = load();
@@ -195,7 +230,8 @@ public class HistoryStore {
             e.put("watched", positionMs >= durationMs - finishTail(durationMs));
             e.put("updated", System.currentTimeMillis());
             all.put(uri, e);
-            save(all);
+            protectKey = uri;
+            try { save(all); } finally { protectKey = null; }
         } catch (Exception e) { NexLog.survived("save history entry", e); }
             }
     }

@@ -16,6 +16,12 @@ import java.util.List;
  *  BrowserActivity.loadItems() — same behaviour, only the home
  *  changed. */
 final class ItemSource {
+    /** C14: last local listing failure/truncation, read by the
+     *  load callback so an unreadable folder is never shown as a
+     *  genuinely empty one. */
+    static volatile String lastLocalError = "";
+    static volatile boolean lastLocalTruncated = false;
+    static final int MAX_LOCAL_ENTRIES = 10_000;
     private final BrowserActivity activity;
 
     ItemSource(BrowserActivity activity) {
@@ -112,10 +118,19 @@ final class ItemSource {
             // catalogue (VideoIndex) instead of a depth-4 walk.
             out.addAll(VideoIndex.allVideos(activity));
         } else {
+            lastLocalError = "";
+            lastLocalTruncated = false;
             File dir = new File(currentUri == null ? "/" : currentUri);
             File[] files = dir.listFiles();
-            if (files != null) {
+            if (files == null) {
+                lastLocalError = activity.getString(
+                        R.string.browser_folder_unreadable);
+            } else {
                 for (File f : files) {
+                    if (out.size() >= MAX_LOCAL_ENTRIES) {
+                        lastLocalTruncated = true;
+                        break;
+                    }
                     if (!showHidden && f.getName().startsWith(".")) continue;
                     boolean isDir = f.isDirectory();
                     MediaItem m = new MediaItem(f.getName(), f.getAbsolutePath(), isDir, false, isDir ? 0 : f.length());
@@ -202,6 +217,8 @@ final class ItemSource {
 
     /** Compare strings with digit runs compared numerically (E2 < E10). */
     static int naturalCompare(String a, String b) {
+        if (a == null) a = "";
+        if (b == null) b = "";
         int i = 0, j = 0;
         while (i < a.length() && j < b.length()) {
             char ca = a.charAt(i), cb = b.charAt(j);

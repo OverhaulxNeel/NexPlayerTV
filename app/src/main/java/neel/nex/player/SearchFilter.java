@@ -64,7 +64,9 @@ final class SearchFilter {
             boolean keep;
             switch (filter) {
                 case FILTER_4K:
-                    keep = "4K".equals(activity.thumbs.resolutionFor(it.uri));
+                    keep = "4K".equals(activity.thumbs.resolutionFor(it.uri))
+                            || it.nameLower().contains("2160p")
+                            || it.nameLower().contains("4k");
                     break;
                 case FILTER_UNWATCHED:
                     keep = !h.isWatched(it.uri) && h.resumePosition(it.uri) <= 0;
@@ -104,16 +106,45 @@ final class SearchFilter {
     static List<MediaItem> filterVideos(List<MediaItem> src, String query) {
         if (src == null) return new ArrayList<>();
         if (query == null || query.trim().isEmpty()) return new ArrayList<>(src);
-        String q = query.trim().toLowerCase(java.util.Locale.US);
+        // C19: tokenized, separator-normalized match over name +
+        // parent folder, any token order ("s04 bleach", folder
+        // name queries) instead of one exact substring.
+        String[] tokens = normalizeSearch(query).split(" ");
         List<MediaItem> out = new ArrayList<>();
         for (MediaItem it : src) {
-            // Cached lowercase forms on the item — no per-keystroke
-            // lowercase allocations; identical matches.
-            if (it.nameLower().contains(q) || it.humanizedLower().contains(q)) {
-                out.add(it);
+            String hay = normalizeSearch(it.name == null ? "" : it.name)
+                    + " " + normalizeSearch(parentName(it.uri));
+            boolean all = true;
+            for (String t : tokens) {
+                if (!t.isEmpty() && !hay.contains(t)) { all = false; break; }
             }
+            if (all) out.add(it);
         }
         return out;
+    }
+
+    static String normalizeSearch(String s) {
+        if (s == null) return "";
+        String n = java.text.Normalizer.normalize(s,
+                java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{Mn}+", "");
+        return n.toLowerCase(java.util.Locale.US)
+                .replaceAll("[._\\-\\[\\]()]+", " ")
+                .replaceAll("\\s+", " ").trim();
+    }
+
+    private static String parentName(String uri) {
+        if (uri == null) return "";
+        String u = uri;
+        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        int slash = u.lastIndexOf('/');
+        if (slash <= 0) return "";
+        String parent = u.substring(0, slash);
+        int s2 = parent.lastIndexOf('/');
+        String name = s2 >= 0 ? parent.substring(s2 + 1) : parent;
+        try { name = java.net.URLDecoder.decode(name, "UTF-8"); }
+        catch (Exception ignored) {}
+        return name;
     }
 
     /** The list the activity shows for a fresh load: in All Videos

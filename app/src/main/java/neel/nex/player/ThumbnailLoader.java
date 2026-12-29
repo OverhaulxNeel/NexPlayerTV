@@ -551,8 +551,20 @@ public class ThumbnailLoader {
                 // frame must not be written back to the disk cache.
                 if (DataWipe.isStale(item.uri, gen)) return scaled;
                 pruneDiskCache();
-                try (FileOutputStream fos = new FileOutputStream(disk)) {
+                // B16: atomic publish — write temp in same dir,
+                // rename over; a crash never leaves a torn frame
+                // that decode then trusts.
+                File tmpOut = new File(disk.getParentFile(),
+                        disk.getName() + ".tmp-" + Thread.currentThread().getId());
+                try (FileOutputStream fos = new FileOutputStream(tmpOut)) {
                     scaled.compress(Bitmap.CompressFormat.JPEG, 70, fos);
+                }
+                if (!tmpOut.renameTo(disk)) {
+                    // Cross-device/FS quirk fallback: direct write.
+                    try (FileOutputStream fos = new FileOutputStream(disk)) {
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 70, fos);
+                    }
+                    tmpOut.delete();
                 }
                 return scaled;
             } finally {
@@ -621,7 +633,11 @@ public class ThumbnailLoader {
     static String cacheKeyFor(MediaItem item) {
         long mtime = 0;
         if (item != null && !item.isSmb && item.uri != null) {
-            try { mtime = new File(item.uri).lastModified(); }
+            try {
+                String p = item.uri.startsWith("file://")
+                        ? item.uri.substring(7) : item.uri;
+                mtime = new File(p).lastModified();
+            }
             catch (Exception ignored) {}
         }
         return (item == null ? "" : item.uri) + "|"
@@ -660,7 +676,13 @@ public class ThumbnailLoader {
         } catch (Exception ignored) {}
     }
 
+    private static final Object PRUNE_LOCK = new Object();
+
     private void pruneDiskCache() {
+        synchronized (PRUNE_LOCK) { pruneDiskCacheLocked(); }
+    }
+
+    private void pruneDiskCacheLocked() {
         try {
             File[] files = diskDir.listFiles();
             if (files == null) return;

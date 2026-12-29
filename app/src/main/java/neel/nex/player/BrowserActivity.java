@@ -71,6 +71,7 @@ public class BrowserActivity extends BrowserSignInChunk {
         itemSource = new ItemSource(this);
         selection = new SelectionManager(this);
         searchFilter = new SearchFilter(this);
+        restoreBrowserState(savedInstanceState); // D5
         playback = new PlaybackLauncher(this);
         thumbs = new ThumbnailLoader(this);
         adapter = new MediaAdapter(history, thumbs, new MediaAdapter.Listener() {
@@ -301,7 +302,9 @@ public class BrowserActivity extends BrowserSignInChunk {
         // storages instead of a real listing.
         pickMode = intent.getBooleanExtra(EXTRA_PICK_MODE, false);
         if (pickMode) {
-            pickRoot = PICK_ROOT_URI.equals(currentUri);
+            if (savedInstanceState == null) {
+                pickRoot = PICK_ROOT_URI.equals(currentUri);
+            }
             findViewById(R.id.btnViewMode).setVisibility(View.GONE);
             findViewById(R.id.btnPin).setVisibility(View.GONE);
             View sortBtn = findViewById(R.id.btnSort);
@@ -329,6 +332,10 @@ public class BrowserActivity extends BrowserSignInChunk {
                 ((TextView) findViewById(R.id.tvTitle))
                         .setText(R.string.copy_pick_title);
             }
+        }
+        if (selection != null && selection.selectionMode && adapter != null) {
+            adapter.setSelectedUris(selection.selectedUris);
+            selection.updateSelectionBar();
         }
         updatePinButton();
         if (pickMode) updateCopyHereButton();

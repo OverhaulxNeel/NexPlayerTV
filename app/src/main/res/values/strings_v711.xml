@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_folder_unreadable">This folder could not be read. It may need storage access, or the drive may have been removed.</string>
+    <string name="browser_list_partial">This list may be incomplete — the server stopped answering.</string>
+</resources>

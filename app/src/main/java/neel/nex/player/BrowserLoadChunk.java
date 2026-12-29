@@ -123,7 +123,7 @@ abstract class BrowserLoadChunk extends BrowserPickChunk {
                                     || !(fPass == null ? "" : fPass)
                                             .equals(have[1])) {
                                 new Prefs(BrowserLoadChunk.this)
-                                        .saveServer(host, "", fUser, fPass);
+                                        .saveServerAsync(host, "", fUser, fPass);
                             }
                             // Record-on-proof (folder listing):
                             // only a user-armed connect that just
@@ -138,8 +138,10 @@ abstract class BrowserLoadChunk extends BrowserPickChunk {
                                                 VlcSmb.MAX_BROWSE_ENTRIES),
                                         android.widget.Toast.LENGTH_LONG).show();
                             }
-                        } else if (fMode == MODE_SMB
-                                && fErr != null && !fErr.isEmpty()) {
+                        } else if (fMode == MODE_SMB) {
+                            // C9: guest/empty/failed listing proves
+                            // no login — disarm, never let the arm
+                            // outlive it.
                             SecUtil.disarmIdentityRecord(
                                     SmbClient.hostOf(fUri));
                         }
@@ -148,6 +150,22 @@ abstract class BrowserLoadChunk extends BrowserPickChunk {
                         // list is kept for re-filtering on keystroke
                         // (applySearchFilter), and a reload must not
                         // wipe an active query.
+                        // C14/C6: unreadable != empty; partial != complete.
+                        if (fMode == MODE_INTERNAL
+                                && !ItemSource.lastLocalError.isEmpty()) {
+                            android.widget.Toast.makeText(
+                                    BrowserLoadChunk.this,
+                                    ItemSource.lastLocalError,
+                                    android.widget.Toast.LENGTH_LONG).show();
+                        } else if ((fMode == MODE_INTERNAL
+                                        && ItemSource.lastLocalTruncated)
+                                || (fMode == MODE_DLNA
+                                        && DlnaClient.lastListTruncated)) {
+                            android.widget.Toast.makeText(
+                                    BrowserLoadChunk.this,
+                                    getString(R.string.browser_list_partial),
+                                    android.widget.Toast.LENGTH_LONG).show();
+                        }
                         final List<MediaItem> shownItems =
                                 searchFilter.shownItemsFor(fMode, fItems);
                         adapter.setItems(shownItems);
